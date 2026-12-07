@@ -645,6 +645,7 @@ namespace WeLoadWindows
         private string lastAutoCheckedInputUrl = "";
         private Label lblUrlPrompt;
         private TextBox txtUrl;
+        private Button btnDuckDuckGo;
         private Button btnFetch;
         private Button btnPaste;
         private Button btnClearUrl;
@@ -999,7 +1000,7 @@ namespace WeLoadWindows
             Panel pnlUrlCard = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 136,
+                Height = 166,
                 BackColor = CardDark,
                 Padding = new Padding(16)
             };
@@ -1162,7 +1163,7 @@ namespace WeLoadWindows
 
             btnClearUrl = CreateStyledButton("✖", Color.FromArgb(52, 54, 68), 44, 34);
             btnClearUrl.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnClearUrl.Location = new Point(pnlUrlCard.Width - 242, 74);
+            btnClearUrl.Location = new Point(pnlUrlCard.Width - 368, 74);
             btnClearUrl.Click += (s, e) =>
             {
                 ClearUrlInputAndPreview();
@@ -1170,18 +1171,59 @@ namespace WeLoadWindows
             };
             pnlUrlCard.Controls.Add(btnClearUrl);
 
+            btnDuckDuckGo = CreateStyledButton("🦆 DuckDuckGo", Color.FromArgb(62, 66, 86), 120, 34);
+            btnDuckDuckGo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnDuckDuckGo.Location = new Point(pnlUrlCard.Width - 318, 74);
+            btnDuckDuckGo.Click += (s, e) => OpenDuckDuckGoSearch(txtUrl.Text);
+            pnlUrlCard.Controls.Add(btnDuckDuckGo);
+
             btnFetch = CreateStyledButton(I18n.T("btn_search"), AccentRed, 175, 34);
             btnFetch.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnFetch.Location = new Point(pnlUrlCard.Width - 190, 74);
             btnFetch.Click += async (s, e) => await FetchMediaInfoAsync(false);
             pnlUrlCard.Controls.Add(btnFetch);
 
+            // Quick Launch Sites & Search Engines Row (merged from PHDownloader)
+            FlowLayoutPanel flpQuickSites = new FlowLayoutPanel
+            {
+                Location = new Point(16, 118),
+                Size = new Size(pnlUrlCard.Width - 32, 34),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                WrapContents = false,
+                BackColor = Color.Transparent
+            };
+            Tuple<string, string>[] quickSites = new Tuple<string, string>[]
+            {
+                Tuple.Create("🦆 DuckDuckGo", "https://duckduckgo.com/?kp=-2"),
+                Tuple.Create("▶ YouTube", "https://www.youtube.com"),
+                Tuple.Create("🎵 YT Music", "https://music.youtube.com"),
+                Tuple.Create("🔥 Pornhub", "https://www.pornhub.com"),
+                Tuple.Create("🎬 XVideos", "https://www.xvideos.com"),
+                Tuple.Create("⚡ XNXX", "https://www.xnxx.com"),
+                Tuple.Create("🐹 xHamster", "https://xhamster.com"),
+                Tuple.Create("💥 SpankBang", "https://spankbang.com"),
+                Tuple.Create("📺 Eporner", "https://www.eporner.com"),
+                Tuple.Create("🔴 RedTube", "https://www.redtube.com")
+            };
+            foreach (var qs in quickSites)
+            {
+                var qBtn = CreateStyledButton(qs.Item1, Color.FromArgb(38, 44, 62), 95, 26);
+                qBtn.Font = new Font("Segoe UI Semibold", 8.0f);
+                qBtn.Margin = new Padding(0, 0, 6, 0);
+                string targetSite = qs.Item2;
+                qBtn.Click += (s, e) => OpenUrlInBrowserSafe(targetSite);
+                flpQuickSites.Controls.Add(qBtn);
+            }
+            pnlUrlCard.Controls.Add(flpQuickSites);
+
             pnlUrlCard.Resize += (s, e) =>
             {
                 btnFetch.Left = pnlUrlCard.ClientSize.Width - 190;
-                btnClearUrl.Left = btnFetch.Left - 52;
-                btnPaste.Left = btnClearUrl.Left - 103;
-                txtUrl.Width = Math.Max(200, btnPaste.Left - 28);
+                btnDuckDuckGo.Left = btnFetch.Left - 126;
+                btnClearUrl.Left = btnDuckDuckGo.Left - 50;
+                btnPaste.Left = btnClearUrl.Left - 101;
+                txtUrl.Width = Math.Max(180, btnPaste.Left - 24);
+                flpQuickSites.Width = Math.Max(200, pnlUrlCard.ClientSize.Width - 32);
             };
 
             // 3. Media Info & Format Selection Card
@@ -1639,6 +1681,7 @@ namespace WeLoadWindows
             queueMenu.Items.Add("⏸ Pause / ▶ Resume", null, (s, e) => TogglePauseResumeSelectedQueueItem());
             queueMenu.Items.Add(new ToolStripSeparator());
             queueMenu.Items.Add("✏️ Rename File / Title", null, (s, e) => RenameSelectedQueueItem());
+            queueMenu.Items.Add("🌐 Open Video Page in Browser", null, (s, e) => OpenSelectedQueueInBrowser());
             queueMenu.Items.Add("📋 Copy Name", null, (s, e) => CopySelectedQueueName());
             queueMenu.Items.Add("🔗 Copy Link", null, (s, e) => CopySelectedQueueLink());
             queueMenu.Items.Add(new ToolStripSeparator());
@@ -1778,6 +1821,7 @@ namespace WeLoadWindows
             histMenu.Items.Add(new ToolStripSeparator());
             histMenu.Items.Add("🔄 Retry / Download from Link", null, (s, e) => RedownloadSelectedHistoryItem());
             histMenu.Items.Add("✏️ Rename File / Title", null, (s, e) => RenameSelectedHistoryItem());
+            histMenu.Items.Add("🌐 Open Video Page in Browser", null, (s, e) => OpenSelectedHistoryInBrowser());
             histMenu.Items.Add("📋 Copy Name", null, (s, e) => CopySelectedHistoryName());
             histMenu.Items.Add("🔗 Copy Link", null, (s, e) => CopySelectedHistoryLink());
             lvHistory.ContextMenuStrip = histMenu;
@@ -2446,6 +2490,16 @@ namespace WeLoadWindows
                 return;
             }
 
+            // If user typed keywords rather than a URL/domain, open DuckDuckGo search
+            if (!rawUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !rawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrEmpty(ExtractSupportedUrlFromText(rawUrl)) &&
+                (!rawUrl.Contains(".") || rawUrl.Contains(" ")))
+            {
+                OpenDuckDuckGoSearch(rawUrl);
+                return;
+            }
+
             if (pasteDebounceTimer != null) pasteDebounceTimer.Stop();
             lastAutoGrabbedUrl = rawUrl;
             lastAutoCheckedInputUrl = rawUrl;
@@ -2487,11 +2541,15 @@ namespace WeLoadWindows
 
                 if (firstEx != null)
                 {
-                    if (!token.IsCancellationRequested && (useCookies || (platform != SocialPlatform.YouTube && platform != SocialPlatform.Pornhub)))
+                    // Auto-retry with installed browser cookies (including Pornhub / adult sites / FB / IG)
+                    if (!token.IsCancellationRequested && (useCookies || platform != SocialPlatform.YouTube))
                     {
                         string fallbackCookieArg = useCookies ? "" : ("--cookies-from-browser " + browserName);
-                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} \"{2}\"",
-                            single ? "--no-playlist" : "", fallbackCookieArg, url);
+                        string phAgeHeader = platform == SocialPlatform.Pornhub
+                            ? "--add-header \"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; platform=pc\""
+                            : "";
+                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} {2} \"{3}\"",
+                            single ? "--no-playlist" : "", fallbackCookieArg, phAgeHeader, url);
                         try
                         {
                             jsonOut = await Task.Run(() => RunCommandCaptureStdout(YtDlpPath, fallbackArgs, token), token);
@@ -3459,11 +3517,38 @@ namespace WeLoadWindows
                     }
                 };
 
-                string html = fetchWebText(url, null, true);
-                return ParseUniversalWebHtml(finalPageUrl, finalPageUrl, platform, html, subUrl =>
+                string html = null;
+                try
                 {
-                    try { return fetchWebText(subUrl, finalPageUrl, false); } catch { return null; }
-                });
+                    html = fetchWebText(url, null, true);
+                }
+                catch
+                {
+                    html = null;
+                }
+
+                MediaMetadata parsed = null;
+                if (!string.IsNullOrWhiteSpace(html))
+                {
+                    parsed = ParseUniversalWebHtml(finalPageUrl, finalPageUrl, platform, html, subUrl =>
+                    {
+                        try { return fetchWebText(subUrl, finalPageUrl, false); } catch { return null; }
+                    });
+                }
+
+                // Chromium Headless DOM Fallback (Edge / Chrome --headless --dump-dom) when plain HTTP gets 403 or JS-rendered player
+                if (parsed == null)
+                {
+                    string renderedDom = TryDumpRenderedDomViaHeadlessBrowser(url);
+                    if (!string.IsNullOrWhiteSpace(renderedDom))
+                    {
+                        parsed = ParseUniversalWebHtml(url, rawUrl ?? url, platform, renderedDom, subUrl =>
+                        {
+                            try { return fetchWebText(subUrl, url, false); } catch { return null; }
+                        });
+                    }
+                }
+                return parsed;
             }
             catch
             {
@@ -4524,6 +4609,124 @@ namespace WeLoadWindows
             SaveJobs();
             SaveHistory();
             RefreshHistoryListView();
+        }
+
+        internal static string FindHeadlessChromiumBinary()
+        {
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string[] candidates = new string[]
+            {
+                Path.Combine(pf86, @"Microsoft\Edge\Application\msedge.exe"),
+                Path.Combine(pf, @"Microsoft\Edge\Application\msedge.exe"),
+                Path.Combine(pf, @"Google\Chrome\Application\chrome.exe"),
+                Path.Combine(pf86, @"Google\Chrome\Application\chrome.exe"),
+                Path.Combine(local, @"Google\Chrome\Application\chrome.exe"),
+                Path.Combine(pf, @"BraveSoftware\Brave-Browser\Application\brave.exe")
+            };
+            foreach (string c in candidates)
+            {
+                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
+            }
+            return null;
+        }
+
+        internal static string TryDumpRenderedDomViaHeadlessBrowser(string pageUrl)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(pageUrl) || !pageUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    return null;
+                string browserExe = FindHeadlessChromiumBinary();
+                if (string.IsNullOrEmpty(browserExe)) return null;
+
+                string tempProfile = Path.Combine(Path.GetTempPath(), "weload_dom_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(tempProfile);
+                try
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = browserExe,
+                        Arguments = string.Format(
+                            "--headless=new --disable-gpu --no-first-run --no-default-browser-check --mute-audio --virtual-time-budget=4500 --user-data-dir=\"{0}\" --dump-dom \"{1}\"",
+                            tempProfile, pageUrl),
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true,
+                        StandardOutputEncoding = Encoding.UTF8
+                    };
+                    using (var p = Process.Start(psi))
+                    {
+                        var sb = new StringBuilder();
+                        p.OutputDataReceived += (s, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
+                        p.BeginOutputReadLine();
+                        if (!p.WaitForExit(14000))
+                        {
+                            KillProcessTree(p);
+                        }
+                        string dom = sb.ToString();
+                        return dom.Length > 128 ? dom : null;
+                    }
+                }
+                finally
+                {
+                    Task.Run(() =>
+                    {
+                        Thread.Sleep(500);
+                        try { Directory.Delete(tempProfile, true); } catch { }
+                    });
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static string BuildDuckDuckGoSearchUrl(string query)
+        {
+            string q = (query ?? "").Trim();
+            if (string.IsNullOrEmpty(q)) return "https://duckduckgo.com/?kp=-2";
+            if (q.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || q.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                return q;
+            return "https://duckduckgo.com/?q=" + Uri.EscapeDataString(q) + "&kp=-2";
+        }
+
+        private static void OpenUrlInBrowserSafe(string url)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(url) && url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                }
+            }
+            catch { }
+        }
+
+        private static void OpenDuckDuckGoSearch(string rawInput)
+        {
+            OpenUrlInBrowserSafe(BuildDuckDuckGoSearchUrl(rawInput));
+        }
+
+        private void OpenSelectedQueueInBrowser()
+        {
+            if (lvQueue.SelectedItems.Count == 0) return;
+            var job = lvQueue.SelectedItems[0].Tag as DownloadJob;
+            if (job == null) return;
+            string pageLink = !string.IsNullOrWhiteSpace(job.RawInputUrl) && job.RawInputUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? job.RawInputUrl
+                : job.Url;
+            OpenUrlInBrowserSafe(pageLink);
+        }
+
+        private void OpenSelectedHistoryInBrowser()
+        {
+            if (lvHistory.SelectedItems.Count == 0) return;
+            var rec = lvHistory.SelectedItems[0].Tag as HistoryRecord;
+            if (rec != null) OpenUrlInBrowserSafe(rec.Url);
         }
 
         private void CopySelectedQueueName()

@@ -14,6 +14,7 @@ import com.weload.app.engine.MediaEngine
 import com.weload.app.engine.MediaInfo
 import com.weload.app.engine.MediaType
 import com.weload.app.engine.NewPipeEngine
+import com.weload.app.engine.VideoStreamVariant
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,8 @@ data class HomeState(
   val type: MediaType = MediaType.VIDEO,
   /** null = Best */
   val height: Int? = null,
+  /** Index into info.streamVariants when rich Direct MP4 / HLS Stream rows are displayed. */
+  val selectedVariantIndex: Int = 0,
   val audioFormat: AudioFormat = AppSettings.audioFormat.value,
   /** Embed Music Cover Art & Album Metadata into downloaded audio files. */
   val embedCoverArt: Boolean = true,
@@ -55,8 +58,37 @@ data class HomeState(
 
 class MainViewModel : ViewModel() {
 
-  /** 0 = Home, 1 = Downloads, 2 = History, 3 = Settings */
+  /** 0 = Home, 1 = Browser, 2 = Downloads, 3 = History, 4 = Settings */
   var tab by mutableIntStateOf(0)
+
+  private val _browserNavRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
+  val browserNavRequests: SharedFlow<String> = _browserNavRequests.asSharedFlow()
+
+  fun openInBrowser(urlOrQuery: String) {
+    val clean = urlOrQuery.trim()
+    val target = if (clean.isBlank()) {
+      "https://duckduckgo.com/?kp=-2"
+    } else if (clean.startsWith("http://") || clean.startsWith("https://")) {
+      clean
+    } else if (clean.contains(".") && !clean.contains(" ")) {
+      "https://$clean"
+    } else {
+      "https://duckduckgo.com/?q=${android.net.Uri.encode(clean)}&kp=-2"
+    }
+    tab = 1
+    _browserNavRequests.tryEmit(target)
+  }
+
+  fun searchDuckDuckGoInBrowser(query: String) {
+    val q = query.trim()
+    val target = if (q.isBlank() || q.startsWith("http://") || q.startsWith("https://")) {
+      if (q.isBlank()) "https://duckduckgo.com/?kp=-2" else q
+    } else {
+      "https://duckduckgo.com/?q=${android.net.Uri.encode(q)}&kp=-2"
+    }
+    tab = 1
+    _browserNavRequests.tryEmit(target)
+  }
 
   private val _home = MutableStateFlow(HomeState())
   val home: StateFlow<HomeState> = _home.asStateFlow()
@@ -129,8 +161,14 @@ class MainViewModel : ViewModel() {
 
   fun analyze(autoStart: Boolean = false, preferPlaylist: Boolean = _home.value.preferPlaylist) {
     pasteDebounceJob?.cancel()
-    val url = extractUrl(_home.value.url) ?: run {
-      _home.update { it.copy(error = S.t("invalid_url")) }
+    val rawTrimmed = _home.value.url.trim()
+    val url = extractUrl(rawTrimmed) ?: run {
+      if (rawTrimmed.isNotBlank() && !rawTrimmed.startsWith("http", ignoreCase = true)) {
+        // Keyword entered -> search in Built-in DuckDuckGo Browser!
+        searchDuckDuckGoInBrowser(rawTrimmed)
+      } else {
+        _home.update { it.copy(error = S.t("invalid_url")) }
+      }
       return
     }
     lastAutoGrabbedUrl = url
@@ -150,7 +188,8 @@ class MainViewModel : ViewModel() {
             info = info,
             customTitle = info.title,
             type = defaultType,
-            height = defaultHeight,
+            height = info.streamVariants.firstOrNull()?.height?.takeIf { h -> h > 0 } ?: defaultHeight,
+            selectedVariantIndex = 0,
             audioFormat = AppSettings.audioFormat.value,
             selected = info.entries.indices.toSet(),
             preferPlaylist = info.isPlaylist,
@@ -233,6 +272,10 @@ class MainViewModel : ViewModel() {
   fun setCustomTitle(value: String) = _home.update { it.copy(customTitle = value) }
   fun setType(type: MediaType) = _home.update { it.copy(type = type) }
   fun setHeight(height: Int?) = _home.update { it.copy(height = height) }
+  fun setSelectedVariantIndex(index: Int) = _home.update { st ->
+    val v = st.info?.streamVariants?.getOrNull(index)
+    st.copy(selectedVariantIndex = index, height = v?.height?.takeIf { it > 0 } ?: st.height)
+  }
   fun setAudioFormat(format: AudioFormat) = _home.update { it.copy(audioFormat = format) }
   fun setEmbedCoverArt(enabled: Boolean) = _home.update { it.copy(embedCoverArt = enabled) }
   fun setPlaylistQuery(query: String) = _home.update { it.copy(playlistQuery = query) }
@@ -333,6 +376,29 @@ class MainViewModel : ViewModel() {
         )
       }
     } else {
+      val chosenVariant: VideoStreamVariant? = if (s.type == MediaType.VIDEO && info.streamVariants.isNotEmpty()) {
+        info.streamVariants.getOrNull(s.selectedVariantIndex.coerceIn(0, info.streamVariants.lastIndex))
+      } else {
+        null
+      }
+      val singleOptions = if (chosenVariant != null) {
+        baseOptions.copy(
+          videoHeight = chosenVariant.height.takeIf { it > 0 } ?: s.height,
+          thumbnailUrl = info.thumbnail,
+          artistName = info.uploader,
+          directStreamUrl = chosenVariant.videoUrl,
+          streamFormatType = chosenVariant.formatType,
+          requestCookies = info.cookies.takeIf { it.isNotBlank() },
+          requestUserAgent = info.userAgent.takeIf { it.isNotBlank() },
+        )
+      } else {
+        baseOptions.copy(
+          thumbnailUrl = info.thumbnail,
+          artistName = info.uploader,
+          requestCookies = info.cookies.takeIf { it.isNotBlank() },
+          requestUserAgent = info.userAgent.takeIf { it.isNotBlank() },
+        )
+      }
       listOf(
         DownloadTask(
           url = info.url,
@@ -340,10 +406,7 @@ class MainViewModel : ViewModel() {
           thumbnail = info.thumbnail,
           uploader = info.uploader,
           playlist = null,
-          options = baseOptions.copy(
-            thumbnailUrl = info.thumbnail,
-            artistName = info.uploader,
-          ),
+          options = singleOptions,
         )
       )
     }

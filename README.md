@@ -1,7 +1,7 @@
 # WeLoad — Universal 4K Video, Best Audio & Playlist Downloader
 
 > **App Name:** WeLoad  
-> **Version:** `v1.0.0` (Unified Evolution of Social Downloader & Sociaload v2.5)  
+> **Version:** `v1.5.0` (Unified Evolution of Social Downloader, Sociaload v2.5 & Videoload PHDownloader v1.5)  
 > **Platforms:** Android 7.0–15+ (`com.weload.app` — Kotlin / Jetpack Compose / Material 3) & Windows 10/11 (`.NET` C# WinForms + Single-File Setup Wizard)
 
 ---
@@ -16,7 +16,8 @@
    - Windows-এ `--embed-thumbnail` ও `ThumbnailsConvertor:-vf crop=ih:ih` দিয়ে ১:১ কভার আর্ট এমবেড হয়।
 3. **সর্বজনীন সাইট সাপোর্ট (Universal Social, Audio & Web Downloader):**
    - **ভিডিও ও সোশ্যাল:** YouTube, Facebook (Watch / Video / Reels `progressive_url`), Instagram (Polaris GraphQL + Embed), TikTok (HD নো-ওয়াটারমার্ক), X (Twitter), Threads, LinkedIn, Reddit, Pinterest।
-   - **সর্বজনীন Adult ও Tube সাইট সাপোর্ট:** Pornhub, RedTube, YouPorn, Tube8, Thumbzilla, XVideos, XNXX, xHamster (MP4 ও HLS মাস্টার প্লেলিস্ট), SpankBang (4K–240p), Eporner (4K–240p XHR + Direct), Beeg, Motherless, HQPorner, PornTrex, TnaFlix, SxyPrn, MissAV, Jable, সব ধরনের KVS টিউব প্লেয়ার, JSON-LD `VideoObject` এবং যেকোনো সাধারণ HTML5 `<video>` / fMP4 ও AES-128 HLS `.m3u8` ওয়েবপেজ।
+   - **সর্বজনীন Adult ও Tube সাইট সাপোর্ট + Headless Chromium WebView Extractor:** Pornhub, RedTube, YouPorn, Tube8, Thumbzilla, XVideos, XNXX, xHamster (MP4 ও HLS মাস্টার প্লেলিস্ট), SpankBang (4K–240p), Eporner (4K–240p XHR + Direct), Beeg, Motherless, HQPorner, PornTrex, TnaFlix, SxyPrn, MissAV, Jable, সব ধরনের KVS টিউব প্লেয়ার, JSON-LD `VideoObject` এবং যেকোনো সাধারণ HTML5 `<video>` / fMP4 ও AES-128 HLS `.m3u8` ওয়েবপেজ (সেশন কুকি ও User-Agent ফরওয়ার্ডিংসহ)।
+   - **বিল্ট-ইন মাল্টি-ট্যাব AdBlock মোবাইল ব্রাউজার ও লাইভ ভিডিও ফেচার (Android):** ৩-সুইচ AdBlocker Shield (অ্যাড নেটওয়ার্ক, পপআপ/ক্যাম রিডাইরেক্ট ও VAST প্রি-রোল স্কিপার), ইন-পেজ `⬇ Download` ব্যাজ ও প্লেয়ার ফেচার বার, লাইভ `.mp4`/`.m3u8` স্ট্রিম স্নিফার, ইন-ব্রাউজার কোয়ালিটি সিলেক্টর শিট, বুকমার্ক/হিস্ট্রি, ইনকগনিটো ও ডেস্কটপ মোড এবং DuckDuckGo / Pornhub / Google / YouTube কুইক সার্চ।
    - **অডিও ও মিউজিক:** YouTube Music, Spotify Track (`open.spotify.com/track/...` অফিশিয়াল কভার + অডিও রেজোলিউশন), SoundCloud (ট্র্যাক ও `/sets/`), Bandcamp (ট্র্যাক ও `/album/`)।
 4. **মাল্টি-লিংক ব্যাচ ডাউনলোড ও প্লেলিস্ট পাওয়ার কন্ট্রোল (Android ও Windows উভয়ই):**
    - একসাথে একাধিক লিংক পেস্ট করলে স্বয়ংক্রিয়ভাবে শনাক্ত করে এক ক্লিকেই **Batch Download (`⚡ একসাথে ডাউনলোড`)** কিউতে যোগ করে।

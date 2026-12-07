@@ -389,6 +389,16 @@ namespace WeLoadWindows
                     int added = form.EnqueueBatchFromText(batchInput, false);
                     AssertEqual(2, added, "EnqueueBatchFromText must queue 2 unique links");
 
+                    // 3. Verify DuckDuckGo Search URL builder & Headless Chromium Locator
+                    AssertEqual(
+                        "https://duckduckgo.com/?kp=-2",
+                        MainForm.BuildDuckDuckGoSearchUrl(""),
+                        "Empty DuckDuckGo query opens DDG home with kp=-2");
+                    AssertEqual(
+                        "https://duckduckgo.com/?q=4k%20nature%20video&kp=-2",
+                        MainForm.BuildDuckDuckGoSearchUrl("4k nature video"),
+                        "Keyword query encodes to DuckDuckGo search URL");
+
                     // 2. Verify WeLoad Uninstaller script cleans WeLoad.exe, WeLoad.lnk, Start Menu WeLoad, and Registry Uninstall\\WeLoad
                     string uninstallBat = InstallerEngine.GenerateUninstallBatContent(@"C:\Users\Test\AppData\Local\Programs\WeLoad");
                     AssertTrue(uninstallBat.Contains("taskkill /F /IM WeLoad.exe"), "Uninstall.bat must kill WeLoad.exe");

@@ -30,9 +30,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -182,19 +186,32 @@ fun HomeScreen(vm: MainViewModel, onQueued: (Int) -> Unit) {
         }
         Spacer(Modifier.height(6.dp))
       }
-      Button(
-        onClick = { vm.analyze(autoStart = false) },
-        enabled = !state.loading && state.url.isNotBlank(),
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        if (state.loading) {
-          CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-          Spacer(Modifier.width(8.dp))
-          Text(S.t("fetching", lang))
-        } else {
-          Icon(Icons.Default.Search, null)
-          Spacer(Modifier.width(8.dp))
-          Text(S.t("search_btn", lang))
+        OutlinedButton(
+          onClick = { vm.searchDuckDuckGoInBrowser(state.url) },
+          modifier = Modifier.weight(0.95f),
+        ) {
+          Icon(Icons.Default.TravelExplore, null, Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("🦆 ${S.t("duckduckgo_btn", lang)}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Button(
+          onClick = { vm.analyze(autoStart = false) },
+          enabled = !state.loading && state.url.isNotBlank(),
+          modifier = Modifier.weight(1.35f),
+        ) {
+          if (state.loading) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            Spacer(Modifier.width(8.dp))
+            Text(S.t("fetching", lang), maxLines = 1, overflow = TextOverflow.Ellipsis)
+          } else {
+            Icon(Icons.Default.Search, null)
+            Spacer(Modifier.width(6.dp))
+            Text(S.t("search_btn", lang), maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
         }
       }
       Spacer(Modifier.height(6.dp))
@@ -236,6 +253,11 @@ fun HomeScreen(vm: MainViewModel, onQueued: (Int) -> Unit) {
                 Icon(Icons.Default.Refresh, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(S.t("retry_btn", lang))
+              }
+              Button(onClick = { vm.openInBrowser(state.url.trim()) }) {
+                Icon(Icons.Default.Explore, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(S.t("open_browser_btn", lang))
               }
               OutlinedButton(onClick = {
                 val queued = vm.directDownloadFromCurrentUrl()
@@ -348,6 +370,117 @@ fun HomeScreen(vm: MainViewModel, onQueued: (Int) -> Unit) {
               },
             ) {
               Icon(AppIcons.Download, contentDescription = "Download Track", tint = MaterialTheme.colorScheme.primary)
+            }
+          }
+        }
+      }
+    }
+
+    if (state.info == null && !state.loading) {
+      item {
+        Card(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clickable { vm.openInBrowser(state.url) },
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.padding(14.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.weight(1f),
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(42.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+              }
+              Spacer(modifier = Modifier.width(12.dp))
+              Column {
+                Text(
+                  text = S.t("open_full_browser_title", lang),
+                  fontWeight = FontWeight.Bold,
+                  style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                  text = S.t("open_full_browser_sub", lang),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          }
+        }
+      }
+
+      item {
+        Card(modifier = Modifier.fillMaxWidth()) {
+          Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = S.t("quick_launch_title", lang),
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleSmall,
+              )
+              Text(
+                text = S.t("multi_site_ready", lang),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+
+            val quickSites = listOf(
+              "🦆 DuckDuckGo" to "https://duckduckgo.com/?kp=-2",
+              "▶ YouTube" to "https://m.youtube.com",
+              "🎵 YT Music" to "https://music.youtube.com",
+              "🔥 Pornhub" to "https://www.pornhub.com",
+              "🎬 XVideos" to "https://www.xvideos.com",
+              "⚡ XNXX" to "https://www.xnxx.com",
+              "🐹 xHamster" to "https://xhamster.com",
+              "💥 SpankBang" to "https://spankbang.com",
+              "📺 Eporner" to "https://www.eporner.com",
+              "🔴 RedTube" to "https://www.redtube.com",
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              for (rowItems in quickSites.chunked(2)) {
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  for ((label, siteUrl) in rowItems) {
+                    OutlinedButton(
+                      onClick = { vm.openInBrowser(siteUrl) },
+                      shape = RoundedCornerShape(10.dp),
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                      modifier = Modifier.weight(1f),
+                    ) {
+                      Text(
+                        text = label,
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -526,16 +659,42 @@ private fun OptionsCard(state: HomeState, vm: MainViewModel, lang: String) {
       }
 
       if (state.type == MediaType.VIDEO) {
-        Text(S.t("quality_label", lang), style = MaterialTheme.typography.labelLarge)
-        val heights = info.videoHeights.ifEmpty { listOf(2160, 1440, 1080, 720, 480, 360) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          FilterChip(selected = state.height == null, onClick = { vm.setHeight(null) }, label = { Text("Best MP4") })
-          heights.forEach { h ->
-            FilterChip(
-              selected = state.height == h,
-              onClick = { vm.setHeight(h) },
-              label = { Text(if (h >= 2160) "${h}p (4K)" else "${h}p") },
+        if (!info.isPlaylist && info.streamVariants.isNotEmpty()) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(S.t("quality_label", lang), style = MaterialTheme.typography.labelLarge)
+            Text(
+              "${info.streamVariants.size} streams",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.Bold,
             )
+          }
+          val safeIdx = state.selectedVariantIndex.coerceIn(0, info.streamVariants.lastIndex)
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            info.streamVariants.forEachIndexed { idx, variant ->
+              QualityOptionRow(
+                variant = variant,
+                isSelected = idx == safeIdx,
+                onClick = { vm.setSelectedVariantIndex(idx) },
+              )
+            }
+          }
+        } else {
+          Text(S.t("quality_label", lang), style = MaterialTheme.typography.labelLarge)
+          val heights = info.videoHeights.ifEmpty { listOf(2160, 1440, 1080, 720, 480, 360) }
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = state.height == null, onClick = { vm.setHeight(null) }, label = { Text("Best MP4") })
+            heights.forEach { h ->
+              FilterChip(
+                selected = state.height == h,
+                onClick = { vm.setHeight(h) },
+                label = { Text(if (h >= 2160) "${h}p (4K)" else "${h}p") },
+              )
+            }
           }
         }
       } else {

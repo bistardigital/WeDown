@@ -6,8 +6,11 @@ import com.weload.app.data.AppSettings
 import com.weload.app.data.HistoryItem
 import com.weload.app.data.HistoryRepository
 import com.weload.app.engine.DownloadOptions
+import com.weload.app.engine.ExtractedWebVideo
 import com.weload.app.engine.MediaEngine
+import com.weload.app.engine.MediaInfo
 import com.weload.app.engine.MediaType
+import com.weload.app.engine.VideoStreamVariant
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -104,11 +107,13 @@ object DownloadManager {
           it.url == candidate.url &&
           it.options.type == candidate.options.type &&
           it.options.videoHeight == candidate.options.videoHeight &&
+          it.options.streamFormatType == candidate.options.streamFormatType &&
           it.options.audioFormat == candidate.options.audioFormat
       } ?: toAdd.firstOrNull {
         it.url == candidate.url &&
           it.options.type == candidate.options.type &&
           it.options.videoHeight == candidate.options.videoHeight &&
+          it.options.streamFormatType == candidate.options.streamFormatType &&
           it.options.audioFormat == candidate.options.audioFormat
       }
 
@@ -181,6 +186,72 @@ object DownloadManager {
     )
     return task
   }
+
+  /**
+   * Enqueues a specific Direct MP4 or HLS Stream variant from either HomeScreen or Built-in Browser.
+   */
+  @Synchronized
+  fun enqueueVariant(
+    pageUrl: String,
+    title: String,
+    thumbnail: String?,
+    uploader: String?,
+    cookies: String,
+    userAgent: String,
+    variant: VideoStreamVariant,
+    customTitle: String? = null,
+  ): Int {
+    val cleanTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() } ?: title.ifBlank { "WeLoad Video" }
+    val task = DownloadTask(
+      url = pageUrl,
+      title = cleanTitle,
+      thumbnail = thumbnail?.takeIf { it.isNotBlank() },
+      uploader = uploader?.takeIf { it.isNotBlank() },
+      playlist = null,
+      options = DownloadOptions(
+        type = MediaType.VIDEO,
+        videoHeight = variant.height.takeIf { it > 0 },
+        customTitle = cleanTitle,
+        thumbnailUrl = thumbnail?.takeIf { it.isNotBlank() },
+        artistName = uploader?.takeIf { it.isNotBlank() },
+        directStreamUrl = variant.videoUrl,
+        streamFormatType = variant.formatType,
+        requestCookies = cookies.takeIf { it.isNotBlank() },
+        requestUserAgent = userAgent.takeIf { it.isNotBlank() },
+      ),
+    )
+    return enqueue(listOf(task))
+  }
+
+  fun enqueueWebVideoVariant(
+    video: ExtractedWebVideo,
+    variant: VideoStreamVariant,
+    customTitle: String? = null,
+  ): Int = enqueueVariant(
+    pageUrl = video.pageUrl,
+    title = video.title,
+    thumbnail = video.thumbnailUrl,
+    uploader = video.uploader,
+    cookies = video.cookies,
+    userAgent = video.userAgent,
+    variant = variant,
+    customTitle = customTitle,
+  )
+
+  fun enqueueMediaInfoVariant(
+    info: MediaInfo,
+    variant: VideoStreamVariant,
+    customTitle: String? = null,
+  ): Int = enqueueVariant(
+    pageUrl = info.url,
+    title = info.title,
+    thumbnail = info.thumbnail,
+    uploader = info.uploader,
+    cookies = info.cookies,
+    userAgent = info.userAgent,
+    variant = variant,
+    customTitle = customTitle,
+  )
 
   /**
    * Direct download from a raw link (even if preview fetch failed or user wants immediate retry from link).
@@ -310,7 +381,15 @@ object DownloadManager {
   fun retry(id: String) {
     paused.remove(id)
     canceled.remove(id)
-    update(id) { it.copy(status = TaskStatus.QUEUED, error = null, detail = "Retrying…") }
+    update(id) {
+      val refreshedOptions = if (it.status == TaskStatus.FAILED && !it.options.directStreamUrl.isNullOrBlank()) {
+        // Clear potentially expired signed CDN directStreamUrl so retry re-extracts a fresh token from pageUrl!
+        it.options.copy(directStreamUrl = null)
+      } else {
+        it.options
+      }
+      it.copy(status = TaskStatus.QUEUED, options = refreshedOptions, error = null, detail = "Retrying…")
+    }
     app?.let { DownloadService.start(it) }
     schedule()
   }

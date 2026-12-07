@@ -76,6 +76,9 @@ object SocialMediaEngine {
     val sdVideoUrl: String?,
     val audioUrl: String?,
     val qualityMap: Map<Int, String> = emptyMap(),
+    val streamVariants: List<VideoStreamVariant> = emptyList(),
+    val cookies: String = "",
+    val userAgent: String = DESKTOP_UA,
     val timestampMs: Long = System.currentTimeMillis(),
   )
 
@@ -201,6 +204,14 @@ object SocialMediaEngine {
     val audioCentric = isAudioPlatformOrFileUrl(rawUrl) ||
       (!extracted.audioUrl.isNullOrBlank() && extracted.qualityMap.isEmpty())
 
+    val resolvedVariants = if (extracted.streamVariants.isNotEmpty()) {
+      extracted.streamVariants
+    } else if (!audioCentric) {
+      buildVariantsFromExtracted(extracted)
+    } else {
+      emptyList()
+    }
+
     return MediaInfo(
       url = extracted.url,
       title = extracted.title,
@@ -209,7 +220,59 @@ object SocialMediaEngine {
       durationSec = extracted.durationSec,
       isPlaylist = false,
       videoHeights = heights,
+      streamVariants = resolvedVariants,
+      cookies = extracted.cookies,
+      userAgent = extracted.userAgent,
       isAudioCentric = audioCentric,
+    )
+  }
+
+  private fun buildVariantsFromExtracted(extracted: ExtractedSocialMedia): List<VideoStreamVariant> {
+    val list = mutableListOf<VideoStreamVariant>()
+    if (extracted.qualityMap.isNotEmpty()) {
+      for ((h, u) in extracted.qualityMap.entries.sortedByDescending { it.key }) {
+        if (u.isBlank()) continue
+        val fmt = if (".m3u8" in u.lowercase()) "HLS" else "MP4"
+        list.add(VideoStreamVariant(quality = "${h}p", height = h, formatType = fmt, videoUrl = u))
+      }
+    } else {
+      extracted.hdVideoUrl?.takeIf { it.isNotBlank() }?.let { u ->
+        list.add(VideoStreamVariant("1080p", 1080, if (".m3u8" in u.lowercase()) "HLS" else "MP4", u))
+      }
+      extracted.sdVideoUrl?.takeIf { it.isNotBlank() && it != extracted.hdVideoUrl }?.let { u ->
+        list.add(VideoStreamVariant("480p", 480, if (".m3u8" in u.lowercase()) "HLS" else "MP4", u))
+      }
+    }
+    return list.sortedWith(
+      compareByDescending<VideoStreamVariant> { it.formatType == "MP4" }
+        .thenByDescending { it.height }
+    )
+  }
+
+  private fun fromWebViewVideo(webVideo: ExtractedWebVideo): ExtractedSocialMedia {
+    val variants = webVideo.variants
+    val qMap = LinkedHashMap<Int, String>()
+    // Prefer Direct MP4 for a given height when populating qualityMap, else HLS
+    for (v in variants) {
+      if (v.height > 0 && (v.height !in qMap || v.formatType == "MP4")) {
+        qMap[v.height] = v.videoUrl
+      }
+    }
+    val hd = variants.firstOrNull()?.videoUrl
+    val sd = variants.firstOrNull { it.height in 1..720 }?.videoUrl ?: variants.lastOrNull()?.videoUrl
+    return ExtractedSocialMedia(
+      url = webVideo.pageUrl,
+      title = webVideo.title,
+      uploader = webVideo.uploader,
+      thumbnail = webVideo.thumbnailUrl.ifBlank { null },
+      durationSec = webVideo.durationSec.takeIf { it > 0L },
+      hdVideoUrl = hd,
+      sdVideoUrl = sd,
+      audioUrl = null,
+      qualityMap = qMap,
+      streamVariants = variants,
+      cookies = webVideo.cookies,
+      userAgent = webVideo.userAgent.ifBlank { MOBILE_UA },
     )
   }
 
@@ -224,10 +287,17 @@ object SocialMediaEngine {
     outDir.mkdirs()
 
     onProgress(-1f, 0, "Preparing stream…")
-    var extracted = extractWithCache(rawUrl, forceRefresh = false)
+    val preResolvedStream = options.directStreamUrl?.trim()?.takeIf { it.startsWith("http") }
+    var extracted: ExtractedSocialMedia? = if (preResolvedStream != null && options.type == MediaType.VIDEO) {
+      streamCache[rawUrl]
+    } else {
+      extractWithCache(rawUrl, forceRefresh = false)
+    }
 
     val ext = if (options.type == MediaType.AUDIO) options.audioFormat.ext else "mp4"
-    val desiredTitle = options.customTitle?.trim()?.takeIf { it.isNotEmpty() } ?: extracted.title
+    val desiredTitle = options.customTitle?.trim()?.takeIf { it.isNotEmpty() }
+      ?: extracted?.title
+      ?: WebViewExtractorEngine.inferSiteName(rawUrl) + "_" + WebViewExtractorEngine.parseViewKey(rawUrl)
     val safeTitle = sanitizeFileName(desiredTitle).take(90)
     val fileName = "$safeTitle.$ext"
     val mimeType = if (options.type == MediaType.AUDIO) {
@@ -244,44 +314,111 @@ object SocialMediaEngine {
     val tempFile = File(workDir, "dl_$processId.$ext")
     val segIndexFile = File(workDir, "dl_$processId.seg")
 
-    fun resolveStreamUrl(data: ExtractedSocialMedia): String =
-      when (options.type) {
+    fun resolveStreamUrl(data: ExtractedSocialMedia, allowDirectOption: Boolean): String {
+      if (allowDirectOption && options.type == MediaType.VIDEO && !preResolvedStream.isNullOrBlank()) {
+        return preResolvedStream
+      }
+      if (options.type == MediaType.VIDEO && data.streamVariants.isNotEmpty()) {
+        val wantedFmt = options.streamFormatType?.uppercase()
+        val targetH = options.videoHeight
+        val matched = data.streamVariants.firstOrNull {
+          (wantedFmt == null || it.formatType.equals(wantedFmt, ignoreCase = true)) &&
+            (targetH == null || it.height == targetH)
+        } ?: data.streamVariants.firstOrNull {
+          targetH == null || it.height <= targetH
+        } ?: data.streamVariants.first()
+        return matched.videoUrl
+      }
+      return when (options.type) {
         MediaType.AUDIO -> data.audioUrl ?: selectVideoUrlForHeight(data, 480)
         MediaType.VIDEO -> selectVideoUrlForHeight(data, options.videoHeight)
       } ?: throw IllegalStateException("No downloadable media stream found for this link.")
+    }
 
-    var streamUrl = resolveStreamUrl(extracted)
+    var streamUrl = if (preResolvedStream != null && options.type == MediaType.VIDEO) {
+      preResolvedStream
+    } else {
+      val data = extracted ?: extractWithCache(rawUrl, forceRefresh = false).also { extracted = it }
+      resolveStreamUrl(data, allowDirectOption = true)
+    }
+    var refererPageUrl = extracted?.url ?: rawUrl
+    var effectiveCookies = options.requestCookies?.takeIf { it.isNotBlank() }
+      ?: extracted?.cookies?.takeIf { it.isNotBlank() }
+      ?: WebViewExtractorEngine.safeGetWebViewCookies(refererPageUrl)
+    var effectiveUa = options.requestUserAgent?.takeIf { it.isNotBlank() }
+      ?: extracted?.userAgent?.takeIf { it.isNotBlank() }
+      ?: DESKTOP_UA
+
     if (streamUrl.startsWith("https://www.youtube.com/watch?v=")) {
       return NewPipeEngine.download(
         processId = processId,
         rawUrl = streamUrl,
         options = options.copy(
           customTitle = desiredTitle,
-          thumbnailUrl = options.thumbnailUrl ?: extracted.thumbnail,
-          artistName = options.artistName ?: extracted.uploader,
+          thumbnailUrl = options.thumbnailUrl ?: extracted?.thumbnail,
+          artistName = options.artistName ?: extracted?.uploader,
         ),
         outDir = outDir,
         onProgress = onProgress,
       )
     }
-    val needsAudioDemux = options.type == MediaType.AUDIO && extracted.audioUrl.isNullOrBlank()
+    val needsAudioDemux = options.type == MediaType.AUDIO && extracted?.audioUrl.isNullOrBlank()
     val rawDownloadTarget = if (needsAudioDemux) File(workDir, "dl_muxed_$processId.mp4") else tempFile
 
+    val isInitialHls = options.streamFormatType.equals("HLS", ignoreCase = true) || ".m3u8" in streamUrl.lowercase()
     try {
-      if (".m3u8" in streamUrl.lowercase()) {
-        downloadHlsM3u8ToFile(processId, streamUrl, extracted.url, rawDownloadTarget, segIndexFile, onProgress)
+      if (isInitialHls) {
+        downloadHlsM3u8ToFile(
+          processId = processId,
+          m3u8Url = streamUrl,
+          refererUrl = refererPageUrl,
+          dest = rawDownloadTarget,
+          segIndexFile = segIndexFile,
+          onProgress = onProgress,
+          requestCookies = effectiveCookies,
+          requestUserAgent = effectiveUa,
+        )
       } else {
-        downloadFileWithProgress(processId, streamUrl, extracted.url, rawDownloadTarget, onProgress)
+        downloadFileWithProgress(
+          processId = processId,
+          streamUrl = streamUrl,
+          refererUrl = refererPageUrl,
+          dest = rawDownloadTarget,
+          onProgress = onProgress,
+          requestCookies = effectiveCookies,
+          requestUserAgent = effectiveUa,
+        )
       }
     } catch (e: ExpiredStreamException) {
-      // Signed URL expired after a long pause; re-extract fresh URL and resume!
+      // Signed URL expired after a long pause; re-extract fresh URL from pageUrl and resume!
       checkCanceled(processId)
-      extracted = extractWithCache(rawUrl, forceRefresh = true)
-      streamUrl = resolveStreamUrl(extracted)
+      val refreshed = extractWithCache(rawUrl, forceRefresh = true)
+      extracted = refreshed
+      streamUrl = resolveStreamUrl(refreshed, allowDirectOption = false)
+      refererPageUrl = refreshed.url
+      effectiveCookies = refreshed.cookies.ifBlank { WebViewExtractorEngine.safeGetWebViewCookies(refererPageUrl) }
+      effectiveUa = refreshed.userAgent.ifBlank { DESKTOP_UA }
       if (".m3u8" in streamUrl.lowercase()) {
-        downloadHlsM3u8ToFile(processId, streamUrl, extracted.url, rawDownloadTarget, segIndexFile, onProgress)
+        downloadHlsM3u8ToFile(
+          processId = processId,
+          m3u8Url = streamUrl,
+          refererUrl = refererPageUrl,
+          dest = rawDownloadTarget,
+          segIndexFile = segIndexFile,
+          onProgress = onProgress,
+          requestCookies = effectiveCookies,
+          requestUserAgent = effectiveUa,
+        )
       } else {
-        downloadFileWithProgress(processId, streamUrl, extracted.url, rawDownloadTarget, onProgress)
+        downloadFileWithProgress(
+          processId = processId,
+          streamUrl = streamUrl,
+          refererUrl = refererPageUrl,
+          dest = rawDownloadTarget,
+          onProgress = onProgress,
+          requestCookies = effectiveCookies,
+          requestUserAgent = effectiveUa,
+        )
       }
     }
 
@@ -318,9 +455,9 @@ object SocialMediaEngine {
     val savedFiles = mutableListOf<File>()
     if (options.type == MediaType.AUDIO && options.embedCoverArt) {
       onProgress(97f, 0, "Adding Music Cover & metadata…")
-      val thumbUrl = options.thumbnailUrl ?: extracted.thumbnail
+      val thumbUrl = options.thumbnailUrl ?: extracted?.thumbnail
       val coverPair = thumbUrl?.let { NewPipeEngine.fetchCoverArtBytes(it, null) }
-      val artist = options.artistName ?: extracted.uploader
+      val artist = options.artistName ?: extracted?.uploader
       val album = options.albumName
       if (options.audioFormat == AudioFormat.MP3) {
         NewPipeEngine.embedId3v2CoverAndMetadata(
@@ -402,11 +539,35 @@ object SocialMediaEngine {
     RegexOption.IGNORE_CASE,
   )
 
+  private fun isWebViewPreferredAdultOrVideoSite(lowerUrl: String): Boolean {
+    return pornhubFamilyHostRegex.containsMatchIn(lowerUrl) ||
+      xvideosOrXnxxHostRegex.containsMatchIn(lowerUrl) ||
+      xhamsterHostRegex.containsMatchIn(lowerUrl) ||
+      "spankbang." in lowerUrl ||
+      "eporner." in lowerUrl ||
+      "beeg." in lowerUrl ||
+      "motherless." in lowerUrl ||
+      "txxx." in lowerUrl ||
+      "hqporner." in lowerUrl ||
+      "porntrex." in lowerUrl ||
+      "xnxx." in lowerUrl
+  }
+
   private fun extract(rawUrl: String): ExtractedSocialMedia {
     val cleanUrl = rawUrl.trim()
     val u = cleanUrl.lowercase()
+
+    // 1. Primary PHDownloader Headless Chromium WebView + JS Probe + Stream Sniffer on Android
+    val ctx = appContext
+    if (ctx != null && !isAudioPlatformOrFileUrl(cleanUrl) && isWebViewPreferredAdultOrVideoSite(u)) {
+      val webExtracted = WebViewExtractorEngine.extractVideoInfoBlocking(ctx, cleanUrl)
+      if (webExtracted != null && webExtracted.variants.isNotEmpty()) {
+        return fromWebViewVideo(webExtracted)
+      }
+    }
+
     try {
-      return when {
+      val httpExtracted = when {
         pornhubFamilyHostRegex.containsMatchIn(u) ->
           extractPornhub(cleanUrl)
         xvideosOrXnxxHostRegex.containsMatchIn(u) ->
@@ -443,21 +604,30 @@ object SocialMediaEngine {
           runCatching { extractSpotify(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Spotify") }
         else -> extractGenericHtml(cleanUrl, hostDisplayName(cleanUrl))
       }
-    } catch (e: SocketTimeoutException) {
-      throw IOException(
-        "Connection timed out (${hostDisplayName(cleanUrl)}) — এই সাইটটি আপনার ISP নেটওয়ার্কে ব্লক থাকতে পারে। ফোনে সিস্টেম VPN অ্যাপ (যেমন 1.1.1.1 বা ProtonVPN) চালু করে আবার চেষ্টা করুন।",
-        e,
-      )
-    } catch (e: ConnectException) {
-      throw IOException(
-        "Connection blocked (${hostDisplayName(cleanUrl)}) — এই সাইটটি আপনার ISP নেটওয়ার্কে ব্লক করা আছে। ফোনে সিস্টেম VPN অ্যাপ চালু করে আবার চেষ্টা করুন।",
-        e,
-      )
-    } catch (e: UnknownHostException) {
-      throw IOException(
-        "DNS blocked or offline (${hostDisplayName(cleanUrl)}) — ইন্টারনেট বা সিস্টেম VPN (যেমন 1.1.1.1) চালু করে আবার চেষ্টা করুন।",
-        e,
-      )
+      return httpExtracted
+    } catch (httpErr: Throwable) {
+      // 2. Universal WebView Fallback for ANY video webpage when plain HTTP fails (e.g. Cloudflare/JS player/SPA)
+      if (ctx != null && !isAudioPlatformOrFileUrl(cleanUrl)) {
+        val webFallback = WebViewExtractorEngine.extractVideoInfoBlocking(ctx, cleanUrl)
+        if (webFallback != null && webFallback.variants.isNotEmpty()) {
+          return fromWebViewVideo(webFallback)
+        }
+      }
+      when (httpErr) {
+        is SocketTimeoutException -> throw IOException(
+          "Connection timed out (${hostDisplayName(cleanUrl)}) — এই সাইটটি আপনার ISP নেটওয়ার্কে ব্লক থাকতে পারে অথবা বিল্ট-ইন Browser ট্যাবে ওপেন করে Fetch & Download চাপুন।",
+          httpErr,
+        )
+        is ConnectException -> throw IOException(
+          "Connection blocked (${hostDisplayName(cleanUrl)}) — এই সাইটটি আপনার ISP নেটওয়ার্কে ব্লক করা আছে অথবা বিল্ট-ইন Browser ট্যাবে চেষ্টা করুন।",
+          httpErr,
+        )
+        is UnknownHostException -> throw IOException(
+          "DNS blocked or offline (${hostDisplayName(cleanUrl)}) — ইন্টারনেট বা সিস্টেম VPN (যেমন 1.1.1.1) চালু করে আবার চেষ্টা করুন।",
+          httpErr,
+        )
+        else -> throw httpErr
+      }
     }
   }
 
@@ -2633,6 +2803,8 @@ object SocialMediaEngine {
     dest: File,
     onProgress: (Float, Long, String) -> Unit,
     clientOverride: OkHttpClient = httpClient,
+    requestCookies: String = "",
+    requestUserAgent: String = DESKTOP_UA,
   ) {
     val refererHeader = runCatching {
       val uri = URI(refererUrl)
@@ -2654,9 +2826,13 @@ object SocialMediaEngine {
       try {
         val reqBuilder = Request.Builder()
           .url(streamUrl)
-          .header("User-Agent", DESKTOP_UA)
+          .header("User-Agent", requestUserAgent.ifBlank { DESKTOP_UA })
           .header("Referer", refererHeader)
+          .header("Accept", "*/*")
 
+        if (requestCookies.isNotBlank()) {
+          reqBuilder.header("Cookie", requestCookies)
+        }
         if (downloaded > 0) {
           reqBuilder.header("Range", "bytes=$downloaded-")
         }
@@ -2769,14 +2945,20 @@ object SocialMediaEngine {
     segIndexFile: File,
     onProgress: (Float, Long, String) -> Unit,
     clientOverride: OkHttpClient = httpClient,
+    requestCookies: String = "",
+    requestUserAgent: String = DESKTOP_UA,
   ) {
+    val uaHeader = requestUserAgent.ifBlank { DESKTOP_UA }
     fun fetchTextWithClient(targetUrl: String): String {
-      val req = Request.Builder()
+      val reqBuilder = Request.Builder()
         .url(targetUrl)
-        .header("User-Agent", DESKTOP_UA)
+        .header("User-Agent", uaHeader)
         .header("Referer", refererUrl)
-        .build()
-      clientOverride.newCall(req).execute().use { resp ->
+        .header("Accept", "*/*")
+      if (requestCookies.isNotBlank()) {
+        reqBuilder.header("Cookie", requestCookies)
+      }
+      clientOverride.newCall(reqBuilder.build()).execute().use { resp ->
         if (resp.code == 401 || resp.code == 403 || resp.code == 410) {
           throw ExpiredStreamException("Playlist HTTP ${resp.code}")
         }
@@ -2793,12 +2975,15 @@ object SocialMediaEngine {
         checkCanceled(processId)
         try {
           out.reset()
-          val req = Request.Builder()
+          val reqBuilder = Request.Builder()
             .url(targetUrl)
-            .header("User-Agent", DESKTOP_UA)
+            .header("User-Agent", uaHeader)
             .header("Referer", refererUrl)
-            .build()
-          clientOverride.newCall(req).execute().use { resp ->
+            .header("Accept", "*/*")
+          if (requestCookies.isNotBlank()) {
+            reqBuilder.header("Cookie", requestCookies)
+          }
+          clientOverride.newCall(reqBuilder.build()).execute().use { resp ->
             if (resp.code == 401 || resp.code == 403 || resp.code == 410) {
               throw ExpiredStreamException("Segment HTTP ${resp.code}")
             }
@@ -2960,7 +3145,7 @@ object SocialMediaEngine {
         onProgress(
           pct.coerceIn(1f, 99f),
           eta,
-          "%.1f MB • %.1f MB/s (%d/%d)".format(
+          "%.1f MB • %.1f MB/s • Seg %d/%d".format(
             downloadedBytes / (1024.0 * 1024.0),
             speedBps / (1024.0 * 1024.0),
             doneCount,
