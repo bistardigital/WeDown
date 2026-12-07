@@ -254,6 +254,13 @@ namespace WeLoadWindows
                 var rtMeta = MainForm.ParseUniversalWebHtml("https://www.redtube.com/99999", "https://www.redtube.com/99999", SocialPlatform.Pornhub, rtHtml, u => rtSub);
                 AssertEqual("https://cdn.redtube.com/1080p.mp4", rtMeta.Url, "RedTube nested mediaDefinitions 1080p");
 
+                // Pornhub 2026 HLS-only logged-out mode (mp4 returns [], hls has array quality [240,480,720,1080])
+                string phHlsHtml = "<meta property=\"og:title\" content=\"PH HLS 2026\" /><script>var flashvars_1 = {\"mediaDefinitions\":[{\"format\":\"mp4\",\"videoUrl\":\"https://nl.pornhub.com/media/mp4?s=1\",\"quality\":[]},{\"format\":\"hls\",\"videoUrl\":\"https://ev-h.phncdn.com/hls/master.m3u8\",\"quality\":[240,480,720,1080]}]};</script>";
+                string phMaster = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080\n1080p.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=854x480\n480p.m3u8";
+                var phHlsMeta = MainForm.ParseUniversalWebHtml("https://nl.pornhub.com/view_video.php?viewkey=ph99", "https://nl.pornhub.com/view_video.php?viewkey=ph99", SocialPlatform.Pornhub, phHlsHtml, u => u.Contains("/media/mp4") ? "[]" : phMaster);
+                AssertEqual("https://ev-h.phncdn.com/hls/1080p.m3u8", phHlsMeta.Url, "Pornhub HLS-only 1080p variant");
+                AssertEqual("https://ev-h.phncdn.com/hls/480p.m3u8", phHlsMeta.StreamByHeight[480], "Pornhub HLS-only 480p variant");
+
                 string kvsHtml = "<script type=\"application/ld+json\">{\"@type\":\"VideoObject\",\"name\":\"KVS 1080p Sample\",\"duration\":\"PT5M10S\"}</script><script>var flashvars = { video_alt_url2: 'function/0/https://cdn.porntrex.com/1080p.mp4/', video_alt_url2_text: '1080p' };</script>";
                 var kvsMeta = MainForm.ParseUniversalWebHtml("https://www.porntrex.com/video/1/s", "https://www.porntrex.com/video/1/s", SocialPlatform.Pornhub, kvsHtml);
                 AssertEqual("KVS 1080p Sample", kvsMeta.Title, "KVS JSON-LD title");

@@ -454,6 +454,28 @@ class QaReliabilityTest {
     assertEquals("https://cdn.redtube.com/1080p.mp4", SocialMediaEngine.selectVideoUrlForHeight(rtExtracted, 1080))
     assertEquals("https://cdn.redtube.com/480p.mp4", SocialMediaEngine.selectVideoUrlForHeight(rtExtracted, 480))
 
+    // 1b. Pornhub / YouPorn 2026 logged-out HLS-only mode (mp4 endpoint returns [], flashvars has inner "};", quality is array)
+    val phHlsOnlyHtml = """
+      <script>
+      var flashvars_999 = {"embedCode":"<iframe src=\"https://www.pornhub.com/embed/123\" onload=\"if(a){b=1;};\"></iframe>","video_title":"PH 2026 HLS Only","mediaDefinitions":[{"format":"mp4","videoUrl":"https://nl.pornhub.com/media/mp4?s=empty","quality":[]},{"format":"hls","videoUrl":"https://ev-h.phncdn.com/hls/master.m3u8?validfrom=1","quality":[240,480,720,1080]}]};
+      </script>
+    """.trimIndent()
+    val phMasterM3u8 = """
+      #EXTM3U
+      #EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1920x1080
+      1080P_4000K.m3u8
+      #EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=854x480
+      480P_1500K.m3u8
+    """.trimIndent()
+    val phHlsExtracted = SocialMediaEngine.parsePornhubHtml(
+      pageUrl = "https://nl.pornhub.com/view_video.php?viewkey=ph999",
+      html = phHlsOnlyHtml,
+      fetchMediaJson = { u -> if ("/media/mp4" in u) "[]" else phMasterM3u8 },
+    )
+    assertEquals("PH 2026 HLS Only", phHlsExtracted.title)
+    assertEquals("https://ev-h.phncdn.com/hls/1080P_4000K.m3u8", SocialMediaEngine.selectVideoUrlForHeight(phHlsExtracted, 1080))
+    assertEquals("https://ev-h.phncdn.com/hls/480P_1500K.m3u8", SocialMediaEngine.selectVideoUrlForHeight(phHlsExtracted, 480))
+
     // 2. Eporner base-36 hash + 4K/1080p/480p XHR JSON
     val epHash = "0123456789abcdef0123456789abcdef"
     val epB36 = SocialMediaEngine.epornerHashToBase36(epHash)

@@ -1,13 +1,21 @@
 package com.weload.app.engine
 
 import android.content.Context
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaMuxer
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.math.BigInteger
+import java.net.ConnectException
 import java.net.Inet6Address
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLEncoder
+import java.net.UnknownHostException
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.io.encoding.Base64
@@ -88,7 +96,7 @@ object SocialMediaEngine {
 
   private val httpClient: OkHttpClient = OkHttpClient.Builder()
     .dns(ipv4FirstDns)
-    .connectTimeout(30, TimeUnit.SECONDS)
+    .connectTimeout(15, TimeUnit.SECONDS)
     .readTimeout(45, TimeUnit.SECONDS)
     .writeTimeout(30, TimeUnit.SECONDS)
     .retryOnConnectionFailure(true)
@@ -277,6 +285,16 @@ object SocialMediaEngine {
       }
     }
 
+    // If an HLS (.m3u8) stream delivered MPEG-TS (.ts) packets instead of fMP4, remux to a genuine ISO MP4 container
+    if (options.type == MediaType.VIDEO && !NewPipeEngine.isMp4Container(rawDownloadTarget)) {
+      val remuxed = File(workDir, "dl_remux_$processId.mp4")
+      onProgress(98f, 0, "Finalizing MP4 container…")
+      if (remuxTransportStreamToMp4(rawDownloadTarget, remuxed)) {
+        remuxed.copyTo(rawDownloadTarget, overwrite = true)
+      }
+      remuxed.delete()
+    }
+
     if (needsAudioDemux) {
       onProgress(95f, 0, "Extracting pure audio track…")
       val extractedOk = if (options.audioFormat == AudioFormat.MP3) {
@@ -374,6 +392,10 @@ object SocialMediaEngine {
     return httpClient.cookieJar.loadForRequest(httpUrl).firstOrNull { it.name == cookieName }?.value
   }
 
+  private val pornhubFamilyHostRegex = Regex(
+    """(?:^|[./])(pornhub\w*|redtube|youporn|tube8|thumbzilla)\.""",
+    RegexOption.IGNORE_CASE,
+  )
   private val xvideosOrXnxxHostRegex = Regex("""(?:^|[./])(xvideos\d*|xv-ru|xnxx\d*)\.""", RegexOption.IGNORE_CASE)
   private val xhamsterHostRegex = Regex(
     """(?:^|[./])(xhamster\d*|xhwebsite|xhopen|xhaccess|xhtotal|xhspot|xhbranch|xhchannel|xhfeed)\.""",
@@ -383,43 +405,59 @@ object SocialMediaEngine {
   private fun extract(rawUrl: String): ExtractedSocialMedia {
     val cleanUrl = rawUrl.trim()
     val u = cleanUrl.lowercase()
-    return when {
-      "pornhub.com" in u || "pornhub.org" in u || "pornhubpremium.com" in u ||
-        "redtube.com" in u || "youporn.com" in u || "tube8.com" in u || "thumbzilla.com" in u ->
-        extractPornhub(cleanUrl)
-      xvideosOrXnxxHostRegex.containsMatchIn(u) ->
-        extractXvideosOrXnxx(cleanUrl)
-      xhamsterHostRegex.containsMatchIn(u) ->
-        extractXHamster(cleanUrl)
-      "spankbang." in u ->
-        extractSpankBang(cleanUrl)
-      "eporner." in u ->
-        extractEporner(cleanUrl)
-      "beeg." in u ->
-        extractBeeg(cleanUrl)
-      "motherless." in u ->
-        extractMotherless(cleanUrl)
-      "facebook.com" in u || "fb.watch" in u || "fb.gg" in u || "fb.com" in u ->
-        runCatching { extractFacebook(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Facebook") }
-      "instagram.com" in u || "instagr.am" in u ->
-        extractInstagram(cleanUrl)
-      "threads.net" in u || "threads.com" in u ->
-        runCatching { extractThreads(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Threads") }
-      "linkedin.com" in u || "lnkd.in" in u ->
-        runCatching { extractLinkedIn(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "LinkedIn") }
-      "x.com" in u || "twitter.com" in u || "t.co/" in u ->
-        runCatching { extractTwitterX(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "X (Twitter)") }
-      "tiktok.com" in u -> extractTikTok(cleanUrl)
-      "reddit.com" in u || "redd.it" in u -> extractReddit(cleanUrl)
-      "pinterest.com" in u || "pin.it" in u ->
-        runCatching { extractPinterest(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Pinterest") }
-      "soundcloud.com" in u || "on.soundcloud.com" in u ->
-        runCatching { extractSoundCloud(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "SoundCloud") }
-      "bandcamp.com" in u ->
-        runCatching { extractBandcamp(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Bandcamp") }
-      "open.spotify.com" in u ->
-        runCatching { extractSpotify(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Spotify") }
-      else -> extractGenericHtml(cleanUrl, hostDisplayName(cleanUrl))
+    try {
+      return when {
+        pornhubFamilyHostRegex.containsMatchIn(u) ->
+          extractPornhub(cleanUrl)
+        xvideosOrXnxxHostRegex.containsMatchIn(u) ->
+          extractXvideosOrXnxx(cleanUrl)
+        xhamsterHostRegex.containsMatchIn(u) ->
+          extractXHamster(cleanUrl)
+        "spankbang." in u ->
+          extractSpankBang(cleanUrl)
+        "eporner." in u ->
+          extractEporner(cleanUrl)
+        "beeg." in u ->
+          extractBeeg(cleanUrl)
+        "motherless." in u ->
+          extractMotherless(cleanUrl)
+        "facebook.com" in u || "fb.watch" in u || "fb.gg" in u || "fb.com" in u ->
+          runCatching { extractFacebook(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Facebook") }
+        "instagram.com" in u || "instagr.am" in u ->
+          extractInstagram(cleanUrl)
+        "threads.net" in u || "threads.com" in u ->
+          runCatching { extractThreads(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Threads") }
+        "linkedin.com" in u || "lnkd.in" in u ->
+          runCatching { extractLinkedIn(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "LinkedIn") }
+        "x.com" in u || "twitter.com" in u || "t.co/" in u ->
+          runCatching { extractTwitterX(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "X (Twitter)") }
+        "tiktok.com" in u -> extractTikTok(cleanUrl)
+        "reddit.com" in u || "redd.it" in u -> extractReddit(cleanUrl)
+        "pinterest.com" in u || "pin.it" in u ->
+          runCatching { extractPinterest(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Pinterest") }
+        "soundcloud.com" in u || "on.soundcloud.com" in u ->
+          runCatching { extractSoundCloud(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "SoundCloud") }
+        "bandcamp.com" in u ->
+          runCatching { extractBandcamp(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Bandcamp") }
+        "open.spotify.com" in u ->
+          runCatching { extractSpotify(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Spotify") }
+        else -> extractGenericHtml(cleanUrl, hostDisplayName(cleanUrl))
+      }
+    } catch (e: SocketTimeoutException) {
+      throw IOException(
+        "Connection timed out (${hostDisplayName(cleanUrl)}) — এই সাইটটি আপনার ISP নেটওয়ার্কে ব্লক থাকতে পারে। ফোনে সিস্টেম VPN অ্যাপ (যেমন 1.1.1.1 বা ProtonVPN) চালু করে আবার চেষ্টা করুন।",
+        e,
+      )
+    } catch (e: ConnectException) {
+      throw IOException(
+        "Connection blocked (${hostDisplayName(cleanUrl)}) — এই সাইটটি আপনার ISP নেটওয়ার্কে ব্লক করা আছে। ফোনে সিস্টেম VPN অ্যাপ চালু করে আবার চেষ্টা করুন।",
+        e,
+      )
+    } catch (e: UnknownHostException) {
+      throw IOException(
+        "DNS blocked or offline (${hostDisplayName(cleanUrl)}) — ইন্টারনেট বা সিস্টেম VPN (যেমন 1.1.1.1) চালু করে আবার চেষ্টা করুন।",
+        e,
+      )
     }
   }
 
@@ -432,52 +470,58 @@ object SocialMediaEngine {
   // ================================================================ Pornhub / RedTube / YouPorn / Tube8 / Thumbzilla
   private fun extractPornhub(rawUrl: String): ExtractedSocialMedia {
     val viewKeyMatch = Regex("""(?:viewkey=|/embed/)([a-zA-Z0-9]+)""").find(rawUrl)
-    val pageUrl = if ("/embed/" in rawUrl && "pornhub" in rawUrl.lowercase() && viewKeyMatch != null) {
-      "https://www.pornhub.com/view_video.php?viewkey=${viewKeyMatch.groupValues[1]}"
-    } else {
-      rawUrl
+    val initialUrl = when {
+      "/embed/" in rawUrl && "pornhub" in rawUrl.lowercase() && viewKeyMatch != null ->
+        "https://www.pornhub.com/view_video.php?viewkey=${viewKeyMatch.groupValues[1]}"
+      "://m." in rawUrl.lowercase() ->
+        rawUrl.replaceFirst(Regex("://m\\.", RegexOption.IGNORE_CASE), "://www.")
+      else -> rawUrl
     }
 
-    seedCookiesInJar(
-      pageUrl,
-      mapOf(
-        "age_verified" to "1",
-        "accessAgeDisclaimerPH" to "1",
-        "accessAgeDisclaimerUK" to "1",
-        "platform" to "pc",
-      ),
+    val ageCookies = mapOf(
+      "age_verified" to "1",
+      "accessAgeDisclaimerPH" to "1",
+      "accessAgeDisclaimerUK" to "1",
+      "platform" to "pc",
     )
+    seedCookiesInJar(initialUrl, ageCookies)
 
-    val html = fetchHtmlWithHeaders(
-      pageUrl,
+    val (finalPageUrl, html) = fetchHtmlWithFinalUrl(
+      initialUrl,
       userAgent = DESKTOP_UA,
       extraHeaders = emptyMap(),
     )
+    seedCookiesInJar(finalPageUrl, ageCookies)
+    val pageHost = runCatching { URI(finalPageUrl).host?.lowercase().orEmpty() }.getOrDefault("")
 
     return runCatching {
-      parsePornhubHtml(pageUrl, html) { mediaEndpointUrl ->
+      parsePornhubHtml(finalPageUrl, html) { mediaEndpointUrl ->
         val resolvedEndpoint = if (mediaEndpointUrl.startsWith("http")) {
           mediaEndpointUrl
         } else {
-          URI(pageUrl).resolve(mediaEndpointUrl).toString()
+          URI(finalPageUrl).resolve(mediaEndpointUrl).toString()
+        }
+        val endpointHost = runCatching { URI(resolvedEndpoint).host?.lowercase().orEmpty() }.getOrDefault("")
+        val headers = mutableMapOf("Referer" to finalPageUrl)
+        // Only attach X-Requested-With on same-site AJAX JSON endpoints (/media/mp4, get_media), NEVER on external CDN .m3u8 URLs
+        if (endpointHost == pageHost || "/media/" in resolvedEndpoint || "get_media" in resolvedEndpoint) {
+          headers["X-Requested-With"] = "XMLHttpRequest"
+          headers["Accept"] = "application/json, text/javascript, */*; q=0.01"
         }
         fetchHtmlWithHeaders(
           resolvedEndpoint,
           userAgent = DESKTOP_UA,
-          extraHeaders = mapOf(
-            "Referer" to pageUrl,
-            "X-Requested-With" to "XMLHttpRequest",
-          ),
+          extraHeaders = headers,
         )
       }
     }.getOrElse {
       parseUniversalWebHtml(
-        pageUrl = pageUrl,
+        pageUrl = finalPageUrl,
         html = html,
-        defaultPlatform = hostDisplayName(pageUrl),
+        defaultPlatform = hostDisplayName(finalPageUrl),
         fetchSubPage = { subUrl ->
           runCatching {
-            fetchHtmlWithHeaders(subUrl, userAgent = DESKTOP_UA, extraHeaders = mapOf("Referer" to pageUrl))
+            fetchHtmlWithHeaders(subUrl, userAgent = DESKTOP_UA, extraHeaders = mapOf("Referer" to finalPageUrl))
           }.getOrNull()
         },
       )
@@ -599,19 +643,29 @@ object SocialMediaEngine {
       if (h in 144..4320 && u.startsWith("http") && h !in qMap) qMap[h] = u
     }
 
-    // 3. Modern xHamster HLS master playlists inside xplayerSettings / window.initials
+    // 3. Modern xHamster HLS master playlists inside xplayerSettings / window.initials (unescape \/ first & prioritize H.264 over AV1!)
+    val slashCleanHtml = html.replace("""\/""", "/")
     val hlsCandidates = mutableListOf<String>()
-    for (m in Regex(""""h264"\s*:\s*\{[^}]*"url"\s*:\s*"([^"]+\.m3u8[^"]*)"""").findAll(html)) {
+    for (m in Regex(""""h264"\s*:\s*\{[^}]*"url"\s*:\s*"([^"]+\.m3u8[^"]*)"""").findAll(slashCleanHtml)) {
       resolveRelativeUrl(pageUrl, unescapeJsonUrl(m.groupValues[1]))?.let(hlsCandidates::add)
     }
-    for (m in Regex(""""hls"\s*:\s*\{[^{}]*"url"\s*:\s*"([^"]+\.m3u8[^"]*)"""").findAll(html)) {
+    for (m in Regex(""""hls"\s*:\s*\{[^{}]*"url"\s*:\s*"([^"]+\.m3u8[^"]*)"""").findAll(slashCleanHtml)) {
       resolveRelativeUrl(pageUrl, unescapeJsonUrl(m.groupValues[1]))?.let(hlsCandidates::add)
     }
-    for (m in Regex("""https?:(?:\\?/\\?/)[^\s"'<>\\]+\.m3u8(?:\?[^\s"'<>\\]*)?""").findAll(html)) {
+    for (m in Regex("""https?://[^\s"'<>\\]+\.m3u8(?:\?[^\s"'<>\\]*)?""").findAll(slashCleanHtml)) {
       val u = unescapeJsonUrl(m.value)
       if ("preview" !in u.lowercase() && "thumb" !in u.lowercase()) hlsCandidates.add(u)
     }
-    for (hlsMaster in hlsCandidates.distinct()) {
+    // Prioritize H.264 HLS streams over H.265 / AV1 so older Android devices without AV1 hardware decode play smoothly
+    val orderedHls = hlsCandidates.distinct().sortedBy { candidate ->
+      val low = candidate.lowercase()
+      when {
+        "h264" in low -> 0
+        "av1" in low -> 2
+        else -> 1
+      }
+    }
+    for (hlsMaster in orderedHls) {
       val masterText = fetchSubPage(hlsMaster)
       if (!masterText.isNullOrBlank()) {
         for ((vh, vu) in parseHlsMasterQualities(hlsMaster, masterText)) {
@@ -950,13 +1004,50 @@ object SocialMediaEngine {
     return null
   }
 
+  internal fun extractBalancedJsonObjectAfterRegex(text: String, prefixRegex: Regex): String? {
+    val m = prefixRegex.find(text) ?: return null
+    val openIdx = text.indexOf('{', m.range.first)
+    if (openIdx < 0) return null
+    var depth = 0
+    var inStr = false
+    var escaped = false
+    for (i in openIdx until text.length) {
+      val c = text[i]
+      if (inStr) {
+        if (escaped) {
+          escaped = false
+        } else if (c == '\\') {
+          escaped = true
+        } else if (c == '"') {
+          inStr = false
+        }
+      } else {
+        when (c) {
+          '"' -> inStr = true
+          '{' -> depth++
+          '}' -> {
+            depth--
+            if (depth == 0) return text.substring(openIdx, i + 1)
+          }
+        }
+      }
+    }
+    return null
+  }
+
+  private fun parseMaxQualityArrayHeight(element: JsonElement?): Int? {
+    if (element is JsonArray) {
+      return element.mapNotNull { parseQualityHeight(it) }.maxOrNull()
+    }
+    return parseQualityHeight(element)
+  }
+
   internal fun parsePornhubHtml(
     pageUrl: String,
     html: String,
     fetchMediaJson: (String) -> String,
   ): ExtractedSocialMedia {
-    val fvMatch = Regex("""var\s+flashvars_\d+\s*=\s*(\{.+?\});\s*\r?\n""").find(html)
-      ?: Regex("""flashvars_\d+\s*=\s*(\{.+?\});""").find(html)
+    val fvJsonStr = extractBalancedJsonObjectAfterRegex(html, Regex("""(?:var\s+)?flashvars_\d+\s*=\s*\{"""))
 
     val mp4ByHeight = mutableMapOf<Int, String>()
     val hlsByHeight = mutableMapOf<Int, String>()
@@ -969,6 +1060,7 @@ object SocialMediaEngine {
         val fmt = md.str("format")?.lowercase() ?: continue
         val vUrl = md.str("videoUrl")?.takeIf { it.startsWith("http") || it.startsWith("/") } ?: continue
         val qInt = parseQualityHeight(md["quality"])
+        val qMax = parseMaxQualityArrayHeight(md["quality"])
 
         if (fmt == "mp4") {
           if ("/media/mp4" in vUrl || "get_media" in vUrl || !vUrl.contains(".mp4")) {
@@ -991,12 +1083,17 @@ object SocialMediaEngine {
           if (qInt != null && fullHlsUrl.startsWith("http")) {
             hlsByHeight[qInt] = fullHlsUrl
           } else {
+            var addedVariant = false
             runCatching {
               val mediaResp = fetchMediaJson(vUrl)
               val trimmed = mediaResp.trimStart()
               if (trimmed.startsWith("#EXTM3U", ignoreCase = true)) {
-                for ((vh, vu) in parseHlsMasterQualities(fullHlsUrl, mediaResp)) {
-                  hlsByHeight[vh] = vu
+                val parsedVariants = parseHlsMasterQualities(fullHlsUrl, mediaResp)
+                if (parsedVariants.isNotEmpty() && trimmed.contains("#EXT-X-STREAM-INF", ignoreCase = true)) {
+                  for ((vh, vu) in parsedVariants) {
+                    hlsByHeight[vh] = vu
+                    addedVariant = true
+                  }
                 }
               } else if (trimmed.startsWith("[")) {
                 val arr = json.parseToJsonElement(mediaResp).jsonArray
@@ -1006,17 +1103,22 @@ object SocialMediaEngine {
                     ?: parseQualityHeight(item["quality"])
                     ?: 720
                   hlsByHeight[h] = directUrl
+                  addedVariant = true
                 }
               }
+            }
+            if (!addedVariant && fullHlsUrl.startsWith("http") && ".m3u8" in fullHlsUrl.lowercase()) {
+              val fallbackH = qMax ?: guessHeightFromUrl(fullHlsUrl) ?: 1080
+              if (fallbackH !in hlsByHeight) hlsByHeight[fallbackH] = fullHlsUrl
             }
           }
         }
       }
     }
 
-    if (fvMatch != null) {
+    if (fvJsonStr != null) {
       runCatching {
-        val fv = json.parseToJsonElement(fvMatch.groupValues[1]).jsonObject
+        val fv = json.parseToJsonElement(fvJsonStr).jsonObject
         title = fv.str("video_title")
         thumb = fv.str("image_url")
         durationSec = fv.str("video_duration")?.toLongOrNull()
@@ -2335,25 +2437,107 @@ object SocialMediaEngine {
     url: String,
     userAgent: String,
     extraHeaders: Map<String, String>,
-  ): String {
+  ): String = fetchHtmlWithFinalUrl(url, userAgent, extraHeaders).second
+
+  private fun fetchHtmlWithFinalUrl(
+    url: String,
+    userAgent: String,
+    extraHeaders: Map<String, String>,
+  ): Pair<String, String> {
+    val isSubRequest = extraHeaders.keys.any {
+      it.equals("Referer", ignoreCase = true) || it.equals("X-Requested-With", ignoreCase = true)
+    }
     val builder = Request.Builder()
       .url(url)
       .header("User-Agent", userAgent)
-      .header("Accept", "text/html,application/xhtml+xml,application/xml,application/json;q=0.9,image/avif,image/webp,*/*;q=0.8")
+      .header(
+        "Accept",
+        if (isSubRequest) "*/*"
+        else "text/html,application/xhtml+xml,application/xml,application/json;q=0.9,image/avif,image/webp,*/*;q=0.8",
+      )
       .header("Accept-Language", "en-US,en;q=0.9")
       .header("sec-ch-ua", """"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"""")
       .header("sec-ch-ua-mobile", if ("Mobile" in userAgent) "?1" else "?0")
       .header("sec-ch-ua-platform", if ("Android" in userAgent) """"Android"""" else """"Windows"""")
-      .header("sec-fetch-site", "none")
-      .header("sec-fetch-mode", "navigate")
-      .header("sec-fetch-user", "?1")
-      .header("sec-fetch-dest", "document")
-      .header("upgrade-insecure-requests", "1")
+    if (!isSubRequest) {
+      builder
+        .header("sec-fetch-site", "none")
+        .header("sec-fetch-mode", "navigate")
+        .header("sec-fetch-user", "?1")
+        .header("sec-fetch-dest", "document")
+        .header("upgrade-insecure-requests", "1")
+    }
     for ((k, v) in extraHeaders) {
       builder.header(k, v)
     }
     httpClient.newCall(builder.build()).execute().use { resp ->
-      return resp.body?.string().orEmpty()
+      return resp.request.url.toString() to resp.body?.string().orEmpty()
+    }
+  }
+
+  /**
+   * Remuxes an MPEG-TS (`.ts`) HLS stream file into a standards-compliant ISO BMFF `.mp4` container
+   * (`ftyp` + `moov` + `mdat`) using Android's zero-reencode `MediaExtractor` + `MediaMuxer`.
+   */
+  internal fun remuxTransportStreamToMp4(inputTs: File, outputMp4: File): Boolean {
+    if (!inputTs.exists() || inputTs.length() < 188L) return false
+    val firstByte = runCatching { FileInputStream(inputTs).use { it.read() } }.getOrDefault(-1)
+    if (firstByte != 0x47) return false // Not MPEG-2 Transport Stream
+    outputMp4.delete()
+    val extractor = MediaExtractor()
+    var muxer: MediaMuxer? = null
+    return try {
+      extractor.setDataSource(inputTs.absolutePath)
+      val trackCount = extractor.trackCount
+      if (trackCount <= 0) return false
+      val trackMap = HashMap<Int, Int>()
+      muxer = MediaMuxer(outputMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+      for (i in 0 until trackCount) {
+        val fmt = extractor.getTrackFormat(i)
+        val mime = fmt.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+        if (mime.startsWith("video/") || mime.startsWith("audio/")) {
+          val dstIdx = runCatching { muxer.addTrack(fmt) }.getOrDefault(-1)
+          if (dstIdx >= 0) {
+            extractor.selectTrack(i)
+            trackMap[i] = dstIdx
+          }
+        }
+      }
+      if (trackMap.isEmpty()) return false
+      muxer.start()
+      val buf = ByteBuffer.allocate(512 * 1024)
+      val info = MediaCodec.BufferInfo()
+      val lastPtsByTrack = HashMap<Int, Long>()
+      while (true) {
+        buf.clear()
+        val srcTrack = extractor.sampleTrackIndex
+        if (srcTrack < 0) break
+        val size = extractor.readSampleData(buf, 0)
+        if (size < 0) break
+        val dstTrack = trackMap[srcTrack]
+        if (dstTrack != null && size > 0) {
+          val rawPts = extractor.sampleTime.coerceAtLeast(0L)
+          val prevPts = lastPtsByTrack[dstTrack] ?: -1L
+          val safePts = if (rawPts <= prevPts) prevPts + 1L else rawPts
+          lastPtsByTrack[dstTrack] = safePts
+          info.offset = 0
+          info.size = size
+          info.presentationTimeUs = safePts
+          info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            MediaCodec.BUFFER_FLAG_KEY_FRAME
+          } else 0
+          muxer.writeSampleData(dstTrack, buf, info)
+        }
+        extractor.advance()
+      }
+      muxer.stop()
+      outputMp4.exists() && outputMp4.length() > 1024L && NewPipeEngine.isMp4Container(outputMp4)
+    } catch (_: Throwable) {
+      outputMp4.delete()
+      false
+    } finally {
+      runCatching { extractor.release() }
+      runCatching { muxer?.release() }
     }
   }
 

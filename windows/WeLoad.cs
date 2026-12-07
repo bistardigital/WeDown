@@ -2471,7 +2471,7 @@ namespace WeLoadWindows
                 }
                 bool single = IsSingleVideoUrl(url, platform);
                 string cookieArg = useCookies ? ("--cookies-from-browser " + browserName) : "";
-                string args = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 25 {0} {1} \"{2}\"",
+                string args = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} \"{2}\"",
                     single ? "--no-playlist" : "", cookieArg, url);
 
                 string jsonOut = null;
@@ -2490,7 +2490,7 @@ namespace WeLoadWindows
                     if (!token.IsCancellationRequested && (useCookies || (platform != SocialPlatform.YouTube && platform != SocialPlatform.Pornhub)))
                     {
                         string fallbackCookieArg = useCookies ? "" : ("--cookies-from-browser " + browserName);
-                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 25 {0} {1} \"{2}\"",
+                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} \"{2}\"",
                             single ? "--no-playlist" : "", fallbackCookieArg, url);
                         try
                         {
@@ -2538,10 +2538,17 @@ namespace WeLoadWindows
                     string errLine = FirstLine(ex.Message);
                     SaveFailedLink(url, rawUrl, platform, null, errLine);
 
+                    bool isTimeoutOrBlocked = ex.Message.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        ex.Message.IndexOf("10060", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        ex.Message.IndexOf("ConnectError", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        ex.Message.IndexOf("Connection refused", StringComparison.OrdinalIgnoreCase) >= 0;
+                    string vpnNotice = isTimeoutOrBlocked
+                        ? "\n\n🌐 নোট: এই সাইটটি আপনার ISP নেটওয়ার্কে ব্লক থাকতে পারে। শুধু ব্রাউজারের VPN এক্সটেনশন অন্য অ্যাপে কাজ করে না — পিসিতে সিস্টেম VPN অ্যাপ (যেমন 1.1.1.1 WARP বা ProtonVPN) চালু করে আবার চেষ্টা করুন।"
+                        : "";
                     string hint = (platform != SocialPlatform.YouTube)
                         ? I18n.T("msg_cookie_hint")
                         : "";
-                    string msg = errLine + hint + I18n.T("msg_failed_link_saved");
+                    string msg = errLine + vpnNotice + hint + I18n.T("msg_failed_link_saved");
                     if (MessageBox.Show(msg, "Link Saved — Retry / Direct Download", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                     {
                         EnqueueDirectFromUrl(rawUrl);
@@ -3397,39 +3404,65 @@ namespace WeLoadWindows
                 }
 
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
-                Func<string, string, string> fetchWebText = (targetUrl, referer) =>
+                var sharedJar = new CookieContainer();
+                Action<string> seedAgeCookies = target =>
                 {
+                    try
+                    {
+                        var uObj = new Uri(target);
+                        string domain = uObj.Host.StartsWith("www.") ? uObj.Host.Substring(3) : uObj.Host;
+                        string[] parts = domain.Split('.');
+                        if (parts.Length >= 2) domain = parts[parts.Length - 2] + "." + parts[parts.Length - 1];
+                        sharedJar.Add(new Cookie("age_verified", "1", "/", "." + domain));
+                        sharedJar.Add(new Cookie("accessAgeDisclaimerPH", "1", "/", "." + domain));
+                        sharedJar.Add(new Cookie("accessAgeDisclaimerUK", "1", "/", "." + domain));
+                        sharedJar.Add(new Cookie("platform", "pc", "/", "." + domain));
+                    }
+                    catch { }
+                };
+
+                string finalPageUrl = url;
+                Func<string, string, bool, string> fetchWebText = (targetUrl, referer, isMainPage) =>
+                {
+                    seedAgeCookies(targetUrl);
                     var req = (HttpWebRequest)WebRequest.Create(targetUrl);
                     req.Method = "GET";
                     req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
                     req.Headers.Add("Accept-Language", "en-US,en;q=0.9");
-                    if (!string.IsNullOrEmpty(referer)) req.Referer = referer;
-                    var jar = new CookieContainer();
-                    try
+                    if (!string.IsNullOrEmpty(referer))
                     {
-                        var uObj = new Uri(targetUrl);
-                        string domain = uObj.Host.StartsWith("www.") ? uObj.Host.Substring(3) : uObj.Host;
-                        jar.Add(new Cookie("age_verified", "1", "/", domain));
-                        jar.Add(new Cookie("accessAgeDisclaimerPH", "1", "/", domain));
-                        jar.Add(new Cookie("accessAgeDisclaimerUK", "1", "/", domain));
-                        jar.Add(new Cookie("platform", "pc", "/", domain));
+                        req.Referer = referer;
+                        try
+                        {
+                            string pHost = new Uri(referer).Host.ToLowerInvariant();
+                            string tHost = new Uri(targetUrl).Host.ToLowerInvariant();
+                            if (pHost == tHost || targetUrl.Contains("/media/") || targetUrl.Contains("get_media") || targetUrl.Contains("/xhr/video/"))
+                            {
+                                req.Headers.Add("X-Requested-With", "XMLHttpRequest");
+                            }
+                        }
+                        catch { }
                     }
-                    catch { }
-                    req.CookieContainer = jar;
-                    req.Timeout = 20000;
-                    req.ReadWriteTimeout = 20000;
+                    req.CookieContainer = sharedJar;
+                    req.Timeout = 15000;
+                    req.ReadWriteTimeout = 15000;
                     req.AllowAutoRedirect = true;
                     using (var resp = (HttpWebResponse)req.GetResponse())
                     using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
                     {
+                        if (isMainPage && resp.ResponseUri != null)
+                        {
+                            finalPageUrl = resp.ResponseUri.ToString();
+                            seedAgeCookies(finalPageUrl);
+                        }
                         return sr.ReadToEnd();
                     }
                 };
 
-                string html = fetchWebText(url, null);
-                return ParseUniversalWebHtml(url, rawUrl, platform, html, subUrl =>
+                string html = fetchWebText(url, null, true);
+                return ParseUniversalWebHtml(finalPageUrl, finalPageUrl, platform, html, subUrl =>
                 {
-                    try { return fetchWebText(subUrl, url); } catch { return null; }
+                    try { return fetchWebText(subUrl, finalPageUrl, false); } catch { return null; }
                 });
             }
             catch
@@ -3647,8 +3680,8 @@ namespace WeLoadWindows
             // 2b. Eporner 4K–240p XHR + /dload/ links
             if ((pageUrl ?? "").IndexOf("eporner.", StringComparison.OrdinalIgnoreCase) >= 0)
             {
-                var epVid = Regex.Match(html, @"EP\.video\.player\.vid\s*=\s*['""]([A-Za-z0-9]+)['""]");
-                var epHash = Regex.Match(html, @"EP\.video\.player\.hash\s*=\s*['""]([0-9a-fA-F]{32})['""]");
+                var epVid = Regex.Match(html, @"(?:EP\.video\.player\.)?\bvid\s*[:=]\s*['""]([A-Za-z0-9]{6,20})['""]");
+                var epHash = Regex.Match(html, @"(?:EP\.video\.player\.)?\bhash\s*[:=]\s*['""]([0-9a-fA-F]{32})['""]");
                 if (epVid.Success && epHash.Success && fetchSubPage != null)
                 {
                     string b36 = EpornerHashToBase36(epHash.Groups[1].Value);
@@ -3699,10 +3732,25 @@ namespace WeLoadWindows
                             string vUrl = md.ContainsKey("videoUrl") && md["videoUrl"] != null ? md["videoUrl"].ToString() : "";
                             if (string.IsNullOrEmpty(vUrl)) continue;
                             int qHeight = 0;
-                            if (md.ContainsKey("quality") && md["quality"] != null && !(md["quality"] is System.Collections.ArrayList))
+                            int qMaxArr = 0;
+                            if (md.ContainsKey("quality") && md["quality"] != null)
                             {
-                                var qDigits = Regex.Match(md["quality"].ToString(), @"\d{3,4}");
-                                if (qDigits.Success) int.TryParse(qDigits.Value, out qHeight);
+                                var qArr = md["quality"] as System.Collections.ArrayList;
+                                if (qArr != null)
+                                {
+                                    foreach (var qElem in qArr)
+                                    {
+                                        if (qElem == null) continue;
+                                        int qv;
+                                        if (int.TryParse(Regex.Replace(qElem.ToString(), @"\D", ""), out qv) && qv > qMaxArr)
+                                            qMaxArr = qv;
+                                    }
+                                }
+                                else
+                                {
+                                    var qDigits = Regex.Match(md["quality"].ToString(), @"\d{3,4}");
+                                    if (qDigits.Success) int.TryParse(qDigits.Value, out qHeight);
+                                }
                             }
                             if (fmt == "mp4" && (vUrl.Contains("/media/mp4") || vUrl.Contains("get_media")) && fetchSubPage != null)
                             {
@@ -3727,6 +3775,60 @@ namespace WeLoadWindows
                                     }
                                 }
                             }
+                            else if (fmt == "hls")
+                            {
+                                string fullHls = ResolveRelativeWebUrl(pageUrl, vUrl);
+                                if (!string.IsNullOrEmpty(fullHls))
+                                {
+                                    if (qHeight >= 144)
+                                    {
+                                        if (!qualityMap.ContainsKey(qHeight)) qualityMap[qHeight] = fullHls;
+                                    }
+                                    else
+                                    {
+                                        bool parsedMaster = false;
+                                        if (fetchSubPage != null)
+                                        {
+                                            string m3u8Txt = fetchSubPage(fullHls);
+                                            if (!string.IsNullOrEmpty(m3u8Txt) && m3u8Txt.IndexOf("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase) >= 0)
+                                            {
+                                                string[] mLines = m3u8Txt.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                                                int pendingH = 0;
+                                                foreach (string rawL in mLines)
+                                                {
+                                                    string ln = rawL.Trim();
+                                                    if (ln.StartsWith("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase))
+                                                    {
+                                                        var rm = Regex.Match(ln, @"RESOLUTION\s*=\s*(\d+)x(\d+)", RegexOptions.IgnoreCase);
+                                                        if (rm.Success)
+                                                        {
+                                                            int rw = int.Parse(rm.Groups[1].Value);
+                                                            int rh = int.Parse(rm.Groups[2].Value);
+                                                            pendingH = Math.Min(rw, rh);
+                                                        }
+                                                    }
+                                                    else if (!ln.StartsWith("#"))
+                                                    {
+                                                        string subVariant = ResolveRelativeWebUrl(fullHls, ln);
+                                                        int vh = pendingH >= 144 ? pendingH : 720;
+                                                        if (!string.IsNullOrEmpty(subVariant) && !qualityMap.ContainsKey(vh))
+                                                        {
+                                                            qualityMap[vh] = subVariant;
+                                                            parsedMaster = true;
+                                                        }
+                                                        pendingH = 0;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (!parsedMaster)
+                                        {
+                                            int fh = qMaxArr >= 144 ? qMaxArr : 1080;
+                                            if (!qualityMap.ContainsKey(fh)) qualityMap[fh] = fullHls;
+                                        }
+                                    }
+                                }
+                            }
                             else if (qHeight >= 144 && vUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !qualityMap.ContainsKey(qHeight))
                             {
                                 qualityMap[qHeight] = vUrl;
@@ -3737,11 +3839,17 @@ namespace WeLoadWindows
                 catch { }
             }
 
-            // 2d. xHamster HLS master playlist & KVS (video_alt_url3/2/1 + function/0/ strip)
-            var xhHls = Regex.Match(html, @"""h264""\s*:\s*\{[^}]*""url""\s*:\s*""([^""]+\.m3u8[^""]*)""", RegexOptions.IgnoreCase);
+            // 2d. xHamster HLS master playlist (unescape \/ first so H.264 matches ahead of AV1!) & KVS
+            string slashCleanHtml = html.Replace(@"\/", "/");
+            var xhHls = Regex.Match(slashCleanHtml, @"""h264""\s*:\s*\{[^}]*""url""\s*:\s*""([^""]+\.m3u8[^""]*)""", RegexOptions.IgnoreCase);
+            if (!xhHls.Success)
+            {
+                xhHls = Regex.Match(slashCleanHtml, @"https?://[^\s""'<>\\]+_TPL_\.[a-z0-9]+\.mp4\.m3u8[^\s""'<>\\]*", RegexOptions.IgnoreCase);
+            }
             if (xhHls.Success && !qualityMap.ContainsKey(1080))
             {
-                string resolvedXh = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(xhHls.Groups[1].Value));
+                string rawXh = xhHls.Groups.Count > 1 && !string.IsNullOrEmpty(xhHls.Groups[1].Value) ? xhHls.Groups[1].Value : xhHls.Value;
+                string resolvedXh = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(rawXh));
                 if (!string.IsNullOrEmpty(resolvedXh)) qualityMap[1080] = resolvedXh;
             }
 
