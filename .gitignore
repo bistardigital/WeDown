@@ -1,0 +1,15 @@
+*.jks
+*.keystore
+keystore.properties
+local.properties
+.gradle/
+build/
+**/build/
+payload.zip
+windows/payload_stage/
+windows/WeLoad.exe
+windows/WeLoad-Setup.exe
+windows/qa_test_results.txt
+*.tmp
+*.log
+desktop.ini
