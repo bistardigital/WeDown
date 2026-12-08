@@ -52,7 +52,7 @@ WeLoad/
 │   ├── build.bat                    <- ১-ক্লিক কম্পাইলার স্ক্রিপ্ট
 │   └── bin/                         <- yt-dlp.exe ও ffmpeg.exe
 └── releases/                        <- সরাসরি ইনস্টল ও ব্যবহারের জন্য বিল্ড করা ফাইল
-    ├── WeLoad-v1.0.0.apk            <- সাইন্ড অ্যান্ড্রয়েড রিলিজ APK (com.weload.app)
+    ├── WeLoad-v1.5.0.apk            <- সাইন্ড অ্যান্ড্রয়েড রিলিজ APK (com.weload.app v1.5.0)
     ├── WeLoad.exe                   <- পোর্টেবল উইন্ডোজ অ্যাপ
     └── WeLoad-Setup.exe             <- ফুল উইন্ডোজ সেটআপ ইনস্টলার (yt-dlp + FFmpeg সহ)
 ```

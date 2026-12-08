@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddBox
 import androidx.compose.material.icons.filled.Bolt
@@ -55,7 +56,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayCircleFilled
@@ -117,6 +117,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.weload.app.browser.BrowserTabManager
 import com.weload.app.engine.ExtractedWebVideo
+import com.weload.app.engine.MediaEngine
 import com.weload.app.engine.VideoStreamVariant
 import com.weload.app.engine.WebViewExtractorEngine
 import com.weload.app.ui.formatDuration
@@ -294,11 +295,53 @@ fun BrowserScreen(
     showInBrowserFetcherSheet = true
 
     coroutineScope.launch {
-      val res = WebViewExtractorEngine.extractVideoInfo(
-        context = context,
-        rawInputUrl = clean,
-        onStatusUpdate = { msg -> fetcherStatusText = msg },
-      )
+      val lowerClean = clean.lowercase()
+      val isYouTubeOrMusic = "youtube.com" in lowerClean || "youtu.be" in lowerClean ||
+        "open.spotify.com" in lowerClean || "soundcloud.com" in lowerClean || "bandcamp.com" in lowerClean
+
+      suspend fun fallbackViaUnifiedMediaEngine(): Result<ExtractedWebVideo> = runCatching {
+        fetcherStatusText = "Extracting streams via WeLoad Unified Engine..."
+        val mediaInfo = MediaEngine.fetchInfo(clean, preferPlaylist = false)
+        val variants = if (mediaInfo.streamVariants.isNotEmpty()) {
+          mediaInfo.streamVariants
+        } else {
+          val heights = mediaInfo.videoHeights.ifEmpty { listOf(1080, 720, 480, 360) }
+          heights.map { h ->
+            VideoStreamVariant(
+              quality = "${h}p",
+              height = h,
+              formatType = "MP4",
+              videoUrl = mediaInfo.url,
+            )
+          }
+        }
+        ExtractedWebVideo(
+          pageUrl = mediaInfo.url,
+          viewKey = WebViewExtractorEngine.parseViewKey(mediaInfo.url),
+          title = mediaInfo.title,
+          durationSec = mediaInfo.durationSec ?: 0L,
+          thumbnailUrl = mediaInfo.thumbnail.orEmpty(),
+          uploader = mediaInfo.uploader ?: WebViewExtractorEngine.inferSiteName(mediaInfo.url),
+          cookies = mediaInfo.cookies.ifBlank { WebViewExtractorEngine.safeGetWebViewCookies(clean) },
+          userAgent = mediaInfo.userAgent.ifBlank { WebViewExtractorEngine.DEFAULT_MOBILE_UA },
+          variants = variants,
+        )
+      }
+
+      val res = if (isYouTubeOrMusic) {
+        fallbackViaUnifiedMediaEngine()
+      } else {
+        val webRes = WebViewExtractorEngine.extractVideoInfo(
+          context = context,
+          rawInputUrl = clean,
+          onStatusUpdate = { msg -> fetcherStatusText = msg },
+        )
+        if (webRes.isSuccess) webRes else fallbackViaUnifiedMediaEngine().fold(
+          onSuccess = { Result.success(it) },
+          onFailure = { webRes },
+        )
+      }
+
       isFetchingInSheet = false
       res.onSuccess { info ->
         fetcherVideoInfo = info
@@ -658,7 +701,7 @@ fun BrowserScreen(
                     }
                     Text("Default Search: $engName (Tap to switch)")
                   },
-                  leadingIcon = { Icon(Icons.Default.ManageSearch, null, tint = primary) },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Filled.ManageSearch, null, tint = primary) },
                   onClick = {
                     val next = when (searchEngineMode) {
                       "DUCKDUCKGO" -> "PORNHUB"

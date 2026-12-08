@@ -29,6 +29,14 @@ import com.weload.app.engine.WebViewExtractorEngine
 import java.io.ByteArrayInputStream
 import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.Executors
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -128,6 +136,8 @@ class BrowserTabManager(private val activityContext: Context) {
   val longPressedLinkUrl: MutableState<String?> = mutableStateOf(null)
   val fullscreenCustomView: MutableState<View?> = mutableStateOf(null)
   private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+  private val streamExpandExecutor = Executors.newSingleThreadExecutor()
+  @Volatile private var browserTabVisible: Boolean = false
 
   val webViewContainer: FrameLayout = FrameLayout(activityContext).apply {
     layoutParams = ViewGroup.LayoutParams(
@@ -397,7 +407,28 @@ class BrowserTabManager(private val activityContext: Context) {
     fullscreenCustomView.value = null
   }
 
+  fun setBrowserVisible(visible: Boolean) {
+    browserTabVisible = visible
+    val currentId = activeTabId.value
+    tabs.forEach { tab ->
+      runCatching {
+        if (visible && tab.id == currentId) {
+          tab.webView.visibility = View.VISIBLE
+          tab.webView.onResume()
+        } else {
+          if (!visible) {
+            tab.webView.onPause()
+          } else {
+            tab.webView.visibility = View.GONE
+            tab.webView.onPause()
+          }
+        }
+      }
+    }
+  }
+
   fun destroyAll() {
+    runCatching { streamExpandExecutor.shutdownNow() }
     tabs.forEach { t ->
       runCatching {
         webViewContainer.removeView(t.webView)
@@ -413,9 +444,12 @@ class BrowserTabManager(private val activityContext: Context) {
     tabs.forEach { tab ->
       if (tab.id == currentId) {
         tab.webView.visibility = View.VISIBLE
-        tab.webView.onResume()
+        if (browserTabVisible) {
+          runCatching { tab.webView.onResume() }
+        }
       } else {
         tab.webView.visibility = View.GONE
+        runCatching { tab.webView.onPause() }
       }
     }
   }
@@ -585,20 +619,41 @@ class BrowserTabManager(private val activityContext: Context) {
       object {
         @JavascriptInterface
         fun onVideoDetected(jsonStr: String) {
+          val ua = if (session.isDesktopMode.value) {
+            WebViewExtractorEngine.DEFAULT_DESKTOP_UA
+          } else {
+            WebViewExtractorEngine.DEFAULT_MOBILE_UA
+          }
           val parsed = parseDetectedVideoJson(
             jsonStr = jsonStr,
             sniffedUrls = session.sniffedStreamUrls,
-            userAgent = if (session.isDesktopMode.value) {
-              WebViewExtractorEngine.DEFAULT_DESKTOP_UA
-            } else {
-              WebViewExtractorEngine.DEFAULT_MOBILE_UA
-            },
+            userAgent = ua,
           )
           if (parsed != null && parsed.variants.isNotEmpty()) {
             wv.post {
               session.liveDetectedVideo.value = parsed
               if (parsed.title.isNotBlank()) {
                 session.title.value = parsed.title
+              }
+            }
+            // Expand HLS master playlists / get_media endpoints in background so all 1080p/720p/480p/240p options appear!
+            if (parsed.variants.any { it.formatType == "HLS" || it.formatType == "GET_MEDIA" }) {
+              runCatching {
+                streamExpandExecutor.execute {
+                  val expanded = WebViewExtractorEngine.expandAndSortFormats(
+                    rawFormats = parsed.variants,
+                    pageUrl = parsed.pageUrl,
+                    cookies = parsed.cookies,
+                    userAgent = parsed.userAgent,
+                  )
+                  if (expanded.size > parsed.variants.size) {
+                    wv.post {
+                      if (session.url.value == parsed.pageUrl) {
+                        session.liveDetectedVideo.value = parsed.copy(variants = expanded)
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -679,7 +734,7 @@ class BrowserTabManager(private val activityContext: Context) {
         val hrefMsg = Handler(Looper.getMainLooper()).obtainMessage()
         view.requestFocusNodeHref(hrefMsg)
         val anchorUrl = hrefMsg.data?.getString("url")?.trim() ?: ""
-        val fallbackExtra = view.hitTestResult?.extra?.trim() ?: ""
+        val fallbackExtra = view.hitTestResult.extra?.trim() ?: ""
 
         val candidateUrl = when {
           anchorUrl.startsWith("http") -> anchorUrl
@@ -804,8 +859,9 @@ class BrowserTabManager(private val activityContext: Context) {
         super.onPageFinished(view, url)
         session.canGoBack.value = view?.canGoBack() == true
         session.canGoForward.value = view?.canGoForward() == true
-        if (!view?.title.isNullOrBlank()) {
-          val cleanTitle = view!!.title!!
+        val rawPageTitle = view?.title
+        if (!rawPageTitle.isNullOrBlank()) {
+          val cleanTitle = rawPageTitle
             .replace(
               Regex(
                 """\s*-\s*(Pornhub\.com|Pornhub|XVIDEOS\.COM|XNXX\.COM|xHamster|SpankBang|Eporner).*$""",
@@ -1028,19 +1084,32 @@ class BrowserTabManager(private val activityContext: Context) {
       val currentHost = try { java.net.URI(currentPageUrl).host?.lowercase() ?: "" } catch (_: Exception) { "" }
       if (targetHost.isBlank()) return true
 
-      if (currentHost.contains("duckduckgo") || currentHost.contains("google")) {
+      if (currentHost.contains("duckduckgo") || currentHost.contains("google") || currentHost.isBlank()) {
         return false
       }
 
       val currentRoot = currentHost.removePrefix("www.").removePrefix("m.").removePrefix("rt.")
-        .removePrefix("es.").removePrefix("de.").removePrefix("fr.")
+        .removePrefix("es.").removePrefix("de.").removePrefix("fr.").removePrefix("nl.").removePrefix("jp.")
       if (currentRoot.isNotBlank() && targetHost.contains(currentRoot)) {
         return false
       }
       if (SAFE_CONTENT_DOMAINS.any { targetHost.contains(it) }) {
         return false
       }
-      return true
+
+      // Block known affiliate/ad-redirect subdomain prefixes when browsing video sites, while allowing normal web domains
+      val lowerUrl = targetUrl.lowercase()
+      val suspiciousRedirect = targetHost.startsWith("ads.") ||
+        targetHost.startsWith("ad.") ||
+        targetHost.startsWith("go.") ||
+        targetHost.startsWith("trk.") ||
+        targetHost.startsWith("track.") ||
+        targetHost.startsWith("click.") ||
+        targetHost.startsWith("syndication.") ||
+        lowerUrl.contains("aff_id=") ||
+        lowerUrl.contains("clickid=") ||
+        lowerUrl.contains("popunder")
+      return suspiciousRedirect
     }
 
     fun isPrerollVastRequest(url: String): Boolean {
@@ -1342,7 +1411,7 @@ class BrowserTabManager(private val activityContext: Context) {
                       if (!d || !d.videoUrl) continue;
                       var u = String(d.videoUrl);
                       var fmt = String(d.format || '').toLowerCase();
-                      if (u.indexOf('get_media') !== -1 || (fmt === 'mp4' && Array.isArray(d.quality))) {
+                      if (u.indexOf('get_media') !== -1 || u.indexOf('/media/mp4') !== -1 || (fmt === 'mp4' && Array.isArray(d.quality))) {
                           try {
                               var resp = await fetch(u, { credentials: 'include' });
                               if (resp.ok) {
@@ -1386,16 +1455,21 @@ class BrowserTabManager(private val activityContext: Context) {
       })();
     """.trimIndent()
 
+    private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    private fun JsonObject.str(key: String, default: String = ""): String =
+      (this[key] as? JsonPrimitive)?.content ?: default
+
     fun parseDetectedVideoJson(
       jsonStr: String,
       sniffedUrls: Set<String>,
       userAgent: String,
     ): ExtractedWebVideo? {
       return try {
-        val obj = JSONObject(jsonStr)
-        val pageUrl = obj.optString("pageUrl", "https://www.pornhub.com")
+        val obj = jsonParser.parseToJsonElement(jsonStr).jsonObject
+        val pageUrl = obj.str("pageUrl", "https://www.pornhub.com")
         val siteName = WebViewExtractorEngine.inferSiteName(pageUrl)
-        val title = obj.optString("title", "$siteName Video")
+        val title = obj.str("title", "$siteName Video")
           .replace(
             Regex(
               """\s*-\s*(Pornhub\.com|Pornhub|XVIDEOS\.COM|XNXX\.COM|xHamster|SpankBang|Eporner).*$""",
@@ -1404,36 +1478,42 @@ class BrowserTabManager(private val activityContext: Context) {
             "",
           )
           .trim()
-        val thumb = obj.optString("thumb", "").replace("\\/", "/")
-        val duration = obj.optLong("duration", 0L)
-        val uploader = obj.optString("uploader", siteName).ifBlank { siteName }
-        val defs = obj.optJSONArray("defs") ?: JSONArray()
+        val thumb = obj.str("thumb").replace("\\/", "/")
+        val duration = (obj["duration"] as? JsonPrimitive)?.longOrNull
+          ?: obj.str("duration").toDoubleOrNull()?.toLong()
+          ?: 0L
+        val uploader = obj.str("uploader", siteName).ifBlank { siteName }
+        val defs = (obj["defs"] as? JsonArray) ?: JsonArray(emptyList())
 
         val formats = LinkedHashMap<String, VideoStreamVariant>()
-        for (i in 0 until defs.length()) {
-          val d = defs.optJSONObject(i) ?: continue
-          val videoUrl = d.optString("videoUrl", "").replace("\\/", "/").trim()
-          if (!videoUrl.startsWith("http") || videoUrl.contains("get_media")) continue
+        for (elem in defs) {
+          val d = elem as? JsonObject ?: continue
+          val videoUrl = d.str("videoUrl").replace("\\/", "/").trim()
+          if (!videoUrl.startsWith("http") || videoUrl.contains("get_media") || videoUrl.contains("/media/mp4")) continue
 
-          val fmtStr = d.optString("format", "").lowercase()
+          val fmtStr = d.str("format").lowercase()
           val isHls = fmtStr == "hls" || videoUrl.contains(".m3u8")
           val formatType = if (isHls) "HLS" else "MP4"
 
-          val qObj = d.opt("quality")
-          val height = when (qObj) {
-            is Number -> qObj.toInt()
-            is String -> qObj.filter { it.isDigit() }.toIntOrNull() ?: 0
-            else -> 0
+          val height: Int = when (val qObj = d["quality"]) {
+            is JsonPrimitive -> qObj.content.filter { it.isDigit() }.toIntOrNull() ?: 0
+            is JsonArray -> {
+              if (qObj.size == 1) {
+                (qObj[0] as? JsonPrimitive)?.content?.filter { it.isDigit() }?.toIntOrNull() ?: 0
+              } else 0
+            }
+            is JsonObject, null -> 0
           }
           val resolvedHeight = if (height > 0) height else WebViewExtractorEngine.inferHeightFromUrl(videoUrl)
           val key = "${formatType}_$resolvedHeight"
+          val isDef = (d["defaultQuality"] as? JsonPrimitive)?.booleanOrNull ?: false
           if (!formats.containsKey(key)) {
             formats[key] = VideoStreamVariant(
               quality = "${resolvedHeight}p",
               height = resolvedHeight,
               formatType = formatType,
               videoUrl = videoUrl,
-              isDefault = d.optBoolean("defaultQuality", false),
+              isDefault = isDef,
             )
           }
         }

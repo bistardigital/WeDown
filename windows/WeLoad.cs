@@ -2259,6 +2259,20 @@ namespace WeLoadWindows
             return btn;
         }
 
+        private void SafeUiInvoke(Action action)
+        {
+            if (action == null) return;
+            try
+            {
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    if (InvokeRequired) Invoke(action);
+                    else action();
+                }
+            }
+            catch { }
+        }
+
         private bool HasFfmpegAvailable()
         {
             if (File.Exists(FfmpegPath)) return true;
@@ -2325,15 +2339,12 @@ namespace WeLoadWindows
                 }
                 string ver = RunShortCommand(YtDlpPath, "--version");
                 bool hasFfmpeg = HasFfmpegAvailable();
-                if (IsHandleCreated)
+                SafeUiInvoke(() =>
                 {
-                    Invoke(new Action(() =>
-                    {
-                        lblEngineStatus.Text = string.Format("✔ yt-dlp {0} • FFmpeg {1}",
-                            string.IsNullOrWhiteSpace(ver) ? "Ready" : ver.Trim(),
-                            hasFfmpeg ? "Ready" : "Built-in MP4");
-                    }));
-                }
+                    lblEngineStatus.Text = string.Format("✔ yt-dlp {0} • FFmpeg {1}",
+                        string.IsNullOrWhiteSpace(ver) ? "Ready" : ver.Trim(),
+                        hasFfmpeg ? "Ready" : "Built-in MP4");
+                });
             });
         }
 
@@ -2851,7 +2862,7 @@ namespace WeLoadWindows
                             using (var ms = new MemoryStream(bytes))
                             {
                                 var img = Image.FromStream(ms);
-                                Invoke(new Action(() => picThumbnail.Image = img));
+                                SafeUiInvoke(() => picThumbnail.Image = img);
                             }
                         }
                     }
@@ -3154,7 +3165,7 @@ namespace WeLoadWindows
                     sizeBytes = new FileInfo(job.OutputFilePath).Length;
                 }
 
-                Invoke(new Action(() =>
+                SafeUiInvoke(() =>
                 {
                     string currentBox = txtUrl.Text.Trim();
                     if (!string.IsNullOrEmpty(currentBox) &&
@@ -3180,7 +3191,7 @@ namespace WeLoadWindows
                     SaveHistory();
                     SaveJobs();
                     RefreshHistoryListView();
-                }));
+                });
             }
             catch (OperationCanceledException)
             {
@@ -3204,7 +3215,7 @@ namespace WeLoadWindows
                     job.Failed = true;
                     string errShort = FirstLine(ex.Message);
                     UpdateJobUi(job, I18n.T("status_failed") + errShort, job.Progress, "-", "-");
-                    Invoke(new Action(() =>
+                    SafeUiInvoke(() =>
                     {
                         history.RemoveAll(h => h.Id == job.Id);
                         history.Insert(0, new HistoryRecord
@@ -3222,7 +3233,7 @@ namespace WeLoadWindows
                         SaveHistory();
                         SaveJobs();
                         RefreshHistoryListView();
-                    }));
+                    });
                 }
             }
             finally
@@ -3402,7 +3413,22 @@ namespace WeLoadWindows
 
                 if (proc.ExitCode != 0 && string.IsNullOrEmpty(job.OutputFilePath))
                 {
-                    // Universal Any-Site / Adult direct stream fallback if yt-dlp could not parse the page directly
+                    // 1. Auto-retry once with Edge browser cookies on non-YouTube sites if cookies weren't used yet
+                    if (!useCookies && string.IsNullOrEmpty(job.BrowserCookies) && job.Platform != SocialPlatform.YouTube)
+                    {
+                        job.BrowserCookies = "edge";
+                        try
+                        {
+                            ExecuteYtDlpDownloadProcess(job, pathFile, true);
+                            return;
+                        }
+                        catch
+                        {
+                            job.BrowserCookies = null;
+                        }
+                    }
+
+                    // 2. Universal Any-Site / Adult direct stream + Headless Chromium DOM fallback if yt-dlp could not parse the page directly
                     if (!job.Url.Contains(".mp4") && !job.Url.Contains(".m3u8"))
                     {
                         var fallbackMeta = TryExtractUniversalWebMetadata(job.Url, job.RawInputUrl ?? job.Url, job.Platform);

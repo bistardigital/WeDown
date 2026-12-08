@@ -202,6 +202,7 @@ object DownloadManager {
     customTitle: String? = null,
   ): Int {
     val cleanTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() } ?: title.ifBlank { "WeLoad Video" }
+    val cleanDirectStream = variant.videoUrl.takeIf { it.isNotBlank() && !it.equals(pageUrl, ignoreCase = true) }
     val task = DownloadTask(
       url = pageUrl,
       title = cleanTitle,
@@ -214,8 +215,8 @@ object DownloadManager {
         customTitle = cleanTitle,
         thumbnailUrl = thumbnail?.takeIf { it.isNotBlank() },
         artistName = uploader?.takeIf { it.isNotBlank() },
-        directStreamUrl = variant.videoUrl,
-        streamFormatType = variant.formatType,
+        directStreamUrl = cleanDirectStream,
+        streamFormatType = if (cleanDirectStream != null) variant.formatType else null,
         requestCookies = cookies.takeIf { it.isNotBlank() },
         requestUserAgent = userAgent.takeIf { it.isNotBlank() },
       ),

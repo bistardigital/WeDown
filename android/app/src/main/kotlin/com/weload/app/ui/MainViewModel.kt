@@ -125,7 +125,9 @@ class MainViewModel : ViewModel() {
 
   /** Shared from another app. Automatically grabs & checks the link (and starts download if autoDownload is on). */
   fun onShared(text: String?) {
-    if (text == null || text == lastShared) return
+    if (text.isNullOrBlank()) return
+    val currentHome = _home.value
+    if (text == lastShared && (currentHome.loading || currentHome.info != null) && currentHome.url.isNotBlank()) return
     lastShared = text
     val all = extractAllUrls(text)
     if (all.size > 1) {

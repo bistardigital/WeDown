@@ -20,8 +20,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
 
 data class ExtractedWebVideo(
   val pageUrl: String,
@@ -529,7 +535,7 @@ object WebViewExtractorEngine {
                     if (!d || !d.videoUrl) continue;
                     var u = String(d.videoUrl);
                     var fmt = String(d.format || '').toLowerCase();
-                    if (u.indexOf('get_media') !== -1 || (fmt === 'mp4' && Array.isArray(d.quality))) {
+                    if (u.indexOf('get_media') !== -1 || u.indexOf('/media/mp4') !== -1 || (fmt === 'mp4' && Array.isArray(d.quality))) {
                         try {
                             var resp = await fetch(u, { credentials: 'include' });
                             if (resp.ok) {
@@ -576,7 +582,7 @@ object WebViewExtractorEngine {
         ): android.webkit.WebResourceResponse? {
           val reqUrl = request?.url?.toString() ?: ""
           val lower = reqUrl.lowercase()
-          if ((lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains("get_media")) &&
+          if ((lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains("get_media") || lower.contains("/media/mp4")) &&
             !lower.contains("preview") &&
             !lower.contains("thumb")
           ) {
@@ -653,6 +659,11 @@ object WebViewExtractorEngine {
     }
   }
 
+  private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
+
+  private fun JsonObject.str(key: String, default: String = ""): String =
+    (this[key] as? JsonPrimitive)?.content ?: default
+
   private fun parseBridgeJson(
     jsonPayload: String,
     fallbackUrl: String,
@@ -661,8 +672,8 @@ object WebViewExtractorEngine {
     userAgent: String,
   ): ExtractedWebVideo? {
     return try {
-      val obj = JSONObject(jsonPayload)
-      val rawTitle = obj.optString("title", "$siteName Video")
+      val obj = jsonParser.parseToJsonElement(jsonPayload).jsonObject
+      val rawTitle = obj.str("title", "$siteName Video")
         .replace(
           Regex(
             """\s*-\s*(Pornhub\.com|Pornhub|XVIDEOS\.COM|XNXX\.COM|xHamster|SpankBang|Eporner|RedTube|YouPorn).*$""",
@@ -671,34 +682,34 @@ object WebViewExtractorEngine {
           "",
         )
         .trim()
-      val thumb = obj.optString("thumb", "").replace("\\/", "/")
-      val duration = obj.optLong("duration", 0L)
-      val uploader = obj.optString("uploader", siteName).ifBlank { siteName }
-      val defsArr = obj.optJSONArray("defs") ?: JSONArray()
+      val thumb = obj.str("thumb").replace("\\/", "/")
+      val duration = (obj["duration"] as? JsonPrimitive)?.longOrNull
+        ?: obj.str("duration").toDoubleOrNull()?.toLong()
+        ?: 0L
+      val uploader = obj.str("uploader", siteName).ifBlank { siteName }
+      val defsArr = (obj["defs"] as? JsonArray) ?: JsonArray(emptyList())
 
       val formats = mutableListOf<VideoStreamVariant>()
-      for (i in 0 until defsArr.length()) {
-        val d = defsArr.optJSONObject(i) ?: continue
-        val videoUrl = d.optString("videoUrl", "").replace("\\/", "/").trim()
+      for (elem in defsArr) {
+        val d = elem as? JsonObject ?: continue
+        val videoUrl = d.str("videoUrl").replace("\\/", "/").trim()
         if (videoUrl.isBlank() || !videoUrl.startsWith("http")) continue
 
-        val formatStr = d.optString("format", "").lowercase()
+        val formatStr = d.str("format").lowercase()
         val isHls = formatStr == "hls" || videoUrl.contains(".m3u8")
         val formatType = if (isHls) "HLS" else "MP4"
 
-        val qualityVal = d.opt("quality")
-        val height = when (qualityVal) {
-          is Number -> qualityVal.toInt()
-          is String -> qualityVal.filter { it.isDigit() }.toIntOrNull() ?: 0
-          is JSONArray -> {
-            if (qualityVal.length() == 1) {
-              qualityVal.optString(0).filter { it.isDigit() }.toIntOrNull() ?: 0
+        val height: Int = when (val qualityVal = d["quality"]) {
+          is JsonPrimitive -> qualityVal.content.filter { it.isDigit() }.toIntOrNull() ?: 0
+          is JsonArray -> {
+            if (qualityVal.size == 1) {
+              (qualityVal[0] as? JsonPrimitive)?.content?.filter { it.isDigit() }?.toIntOrNull() ?: 0
             } else 0
           }
-          else -> 0
+          is JsonObject, null -> 0
         }
 
-        if (videoUrl.contains("get_media")) {
+        if (videoUrl.contains("get_media") || videoUrl.contains("/media/mp4")) {
           formats.add(
             VideoStreamVariant(
               quality = "GET_MEDIA",
@@ -712,13 +723,14 @@ object WebViewExtractorEngine {
 
         val resolvedHeight = if (height > 0) height else inferHeightFromUrl(videoUrl)
         val qualityLabel = if (resolvedHeight > 0) "${resolvedHeight}p" else "Auto"
+        val isDef = (d["defaultQuality"] as? JsonPrimitive)?.booleanOrNull ?: false
         formats.add(
           VideoStreamVariant(
             quality = qualityLabel,
             height = resolvedHeight,
             formatType = formatType,
             videoUrl = videoUrl,
-            isDefault = d.optBoolean("defaultQuality", false),
+            isDefault = isDef,
           )
         )
       }
@@ -804,17 +816,17 @@ object WebViewExtractorEngine {
         .find(html)
       if (flashvarsMatch != null) {
         try {
-          val fvJson = JSONObject(flashvarsMatch.groupValues[1])
-          val mediaDefs = fvJson.optJSONArray("mediaDefinitions") ?: JSONArray()
-          for (i in 0 until mediaDefs.length()) {
-            val d = mediaDefs.optJSONObject(i) ?: continue
-            val vUrl = d.optString("videoUrl", "").replace("\\/", "/").trim()
+          val fvJson = jsonParser.parseToJsonElement(flashvarsMatch.groupValues[1]).jsonObject
+          val mediaDefs = (fvJson["mediaDefinitions"] as? JsonArray) ?: JsonArray(emptyList())
+          for (elem in mediaDefs) {
+            val d = elem as? JsonObject ?: continue
+            val vUrl = d.str("videoUrl").replace("\\/", "/").trim()
             if (!vUrl.startsWith("http")) continue
-            if (vUrl.contains("get_media")) {
+            if (vUrl.contains("get_media") || vUrl.contains("/media/mp4")) {
               formats.add(VideoStreamVariant("GET_MEDIA", 0, "GET_MEDIA", vUrl))
             } else {
-              val fmt = if (d.optString("format").equals("hls", true) || vUrl.contains(".m3u8")) "HLS" else "MP4"
-              val q = d.optString("quality").filter { it.isDigit() }.toIntOrNull() ?: inferHeightFromUrl(vUrl)
+              val fmt = if (d.str("format").equals("hls", true) || vUrl.contains(".m3u8")) "HLS" else "MP4"
+              val q = d.str("quality").filter { it.isDigit() }.toIntOrNull() ?: inferHeightFromUrl(vUrl)
               formats.add(VideoStreamVariant("${q}p", q, fmt, vUrl))
             }
           }
@@ -890,25 +902,27 @@ object WebViewExtractorEngine {
     val expanded = mutableListOf<VideoStreamVariant>()
 
     for (fmt in rawFormats) {
-      if (fmt.formatType == "GET_MEDIA" || fmt.videoUrl.contains("get_media")) {
+      if (fmt.formatType == "GET_MEDIA" || fmt.videoUrl.contains("get_media") || fmt.videoUrl.contains("/media/mp4")) {
         try {
           val jsonStr = httpGetString(fmt.videoUrl, pageUrl, cookies, userAgent)
           if (!jsonStr.isNullOrBlank()) {
-            val arr = JSONArray(jsonStr)
-            for (i in 0 until arr.length()) {
-              val item = arr.optJSONObject(i) ?: continue
-              val u = item.optString("videoUrl").replace("\\/", "/").trim()
+            val arr = jsonParser.parseToJsonElement(jsonStr).jsonArray
+            for (elem in arr) {
+              val item = elem as? JsonObject ?: continue
+              val u = item.str("videoUrl").replace("\\/", "/").trim()
               if (u.startsWith("http")) {
-                val h = item.optString("quality").filter { it.isDigit() }.toIntOrNull()
+                val h = item.str("quality").filter { it.isDigit() }.toIntOrNull()
+                  ?: item.str("height").filter { it.isDigit() }.toIntOrNull()
                   ?: inferHeightFromUrl(u)
-                val type = if (u.contains(".m3u8") || item.optString("format").equals("hls", true)) "HLS" else "MP4"
+                val type = if (u.contains(".m3u8") || item.str("format").equals("hls", true)) "HLS" else "MP4"
+                val isDef = (item["defaultQuality"] as? JsonPrimitive)?.booleanOrNull ?: false
                 expanded.add(
                   VideoStreamVariant(
                     quality = "${h}p",
                     height = h,
                     formatType = type,
                     videoUrl = u,
-                    isDefault = item.optBoolean("defaultQuality", false),
+                    isDefault = isDef,
                   )
                 )
               }

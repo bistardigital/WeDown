@@ -149,8 +149,12 @@ fun MainScreen(
         .fillMaxSize()
         .padding(padding),
     ) {
-      // Keep Built-in Browser WebView permanently mounted so switching tabs never reloads or loses playback!
+      // Keep Built-in Browser WebView permanently mounted so switching tabs never reloads,
+      // while pausing WebView media/JS timers whenever the user is on another tab!
       val isBrowserVisible = vm.tab == 1
+      LaunchedEffect(isBrowserVisible) {
+        browserTabManager.setBrowserVisible(isBrowserVisible)
+      }
       Box(
         modifier = Modifier
           .fillMaxSize()

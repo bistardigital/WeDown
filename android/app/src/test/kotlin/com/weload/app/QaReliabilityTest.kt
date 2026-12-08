@@ -1,5 +1,6 @@
 package com.weload.app
 
+import com.weload.app.browser.BrowserTabManager
 import com.weload.app.download.DownloadManager
 import com.weload.app.download.TaskStatus
 import com.weload.app.engine.AudioFormat
@@ -7,6 +8,8 @@ import com.weload.app.engine.DownloadOptions
 import com.weload.app.engine.MediaType
 import com.weload.app.engine.NewPipeEngine
 import com.weload.app.engine.SocialMediaEngine
+import com.weload.app.engine.VideoStreamVariant
+import com.weload.app.engine.WebViewExtractorEngine
 import com.weload.app.ui.S
 import com.weload.app.ui.extractAllUrls
 import com.weload.app.ui.extractUrl
@@ -614,5 +617,79 @@ class QaReliabilityTest {
       outHlsFile.delete()
       segIdxFile.delete()
     }
+  }
+
+  @Test
+  fun testMergedWebViewExtractorBrowserAdBlockerAndVariantQueue() {
+    // 1. Master HLS .m3u8 variant expansion & height inference
+    val masterM3u8 = """
+      #EXTM3U
+      #EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080
+      1080P_4000K.m3u8
+      #EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720
+      720P_2000K.m3u8
+      #EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=854x480
+      480P_1000K.m3u8
+      #EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=426x240
+      240P_400K.m3u8
+    """.trimIndent()
+    val variants = WebViewExtractorEngine.parseMasterM3u8Variants(
+      masterM3u8,
+      "https://ev-h.phncdn.com/hls/videos/202612/master.m3u8?validfrom=123",
+    )
+    assertEquals(4, variants.size)
+    assertEquals(1080, variants[0].height)
+    assertEquals("HLS Stream", variants[0].badgeText)
+    assertEquals("Full HD", variants[0].qualityDescription)
+    assertTrue(variants[0].videoUrl.startsWith("https://ev-h.phncdn.com/hls/videos/202612/1080P_4000K.m3u8"))
+
+    // 2. Site name & viewKey parsing across tube sites
+    assertEquals("Pornhub", WebViewExtractorEngine.inferSiteName("https://rt.pornhub.com/view_video.php?viewkey=66293eedd8944"))
+    assertEquals("66293eedd8944", WebViewExtractorEngine.parseViewKey("https://rt.pornhub.com/view_video.php?viewkey=66293eedd8944"))
+    assertEquals("xHamster", WebViewExtractorEngine.inferSiteName("https://xhwebsite.com/videos/sample-clip-98765"))
+
+    // 3. 3-Layer AdBlocker Shield: blocks ad networks & cam popups, never blocks real CDN streams or normal web domains
+    assertTrue(BrowserTabManager.isBlockedAdRequest("https://syndication.exoclick.com/ads.js"))
+    assertTrue(BrowserTabManager.isBlockedAdRequest("https://ptj.tjunky.com/banner_ad"))
+    assertTrue(BrowserTabManager.isPrerollVastRequest("https://ads.trafficjunky.net/vast.xml?zone=1"))
+    assertFalse(BrowserTabManager.isBlockedAdRequest("https://ev-h.phncdn.com/hls/videos/1080p.m3u8"))
+    assertFalse(BrowserTabManager.isBlockedAdOrRedirect("https://www.porntrex.com/video/123/sample/", "https://www.xvideos.com/"))
+    assertTrue(BrowserTabManager.isBlockedAdOrRedirect("https://go.adtracker.example/click.php?aff_id=99", "https://www.xvideos.com/"))
+
+    // 4. Live Browser detected JSON parsing (Direct MP4 sorted ahead of HLS Stream)
+    val liveJson = """
+      {
+        "pageUrl": "https://www.xvideos.com/video999/test_clip",
+        "title": "Live Browser Sniffed Clip - XVIDEOS.COM",
+        "thumb": "https:\/\/cdn.xvideos.com\/thumb.jpg",
+        "duration": 185,
+        "uploader": "XVideos",
+        "defs": [
+          {"quality": "1080", "videoUrl": "https:\/\/cdn.xvideos.com\/hls\/1080p.m3u8", "format": "hls"},
+          {"quality": "720", "videoUrl": "https:\/\/cdn.xvideos.com\/mp4\/720p.mp4", "format": "mp4"}
+        ]
+      }
+    """.trimIndent()
+    val detected = BrowserTabManager.parseDetectedVideoJson(liveJson, emptySet(), WebViewExtractorEngine.DEFAULT_MOBILE_UA)
+    assertNotNull(detected)
+    assertEquals("Live Browser Sniffed Clip", detected!!.title)
+    assertEquals("MP4", detected.variants.first().formatType)
+    assertEquals(720, detected.variants.first().height)
+
+    // 5. Enqueue variant preserves stream URL when distinct from pageUrl, and omits directStreamUrl when equal to pageUrl (e.g. YouTube)
+    val ytPage = "https://m.youtube.com/watch?v=dQw4w9WgXcQ"
+    DownloadManager.enqueueVariant(
+      pageUrl = ytPage,
+      title = "YT Browser Fetch Test",
+      thumbnail = null,
+      uploader = "YouTube",
+      cookies = "",
+      userAgent = WebViewExtractorEngine.DEFAULT_MOBILE_UA,
+      variant = VideoStreamVariant("720p", 720, "MP4", ytPage),
+    )
+    val queuedYt = DownloadManager.tasks.value.first { it.url == ytPage }
+    assertEquals(null, queuedYt.options.directStreamUrl)
+    assertEquals(720, queuedYt.options.videoHeight)
+    DownloadManager.remove(queuedYt.id)
   }
 }
