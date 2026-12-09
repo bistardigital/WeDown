@@ -94,6 +94,33 @@ object WebViewExtractorEngine {
     }
   }
 
+  internal fun seedGenericAccessCookies(targetUrl: String, mobileMode: Boolean = true) {
+    try {
+      val cm = CookieManager.getInstance() ?: return
+      cm.setAcceptCookie(true)
+      val host = java.net.URI(targetUrl).host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return
+      val parts = host.split('.')
+      val rootDomain = if (parts.size >= 2) parts.takeLast(2).joinToString(".") else host
+      val platformVal = if (mobileMode) "mobile" else "pc"
+      val cookies = listOf(
+        "age_verified=1; path=/; domain=.$rootDomain",
+        "age_pass=1; path=/; domain=.$rootDomain",
+        "accessAgeDisclaimerPH=1; path=/; domain=.$rootDomain",
+        "accessAgeDisclaimerUK=1; path=/; domain=.$rootDomain",
+        "accessAgeDisclaimerRT=1; path=/; domain=.$rootDomain",
+        "accessAgeDisclaimerYP=1; path=/; domain=.$rootDomain",
+        "accessPH=1; path=/; domain=.$rootDomain",
+        "cookieConsent=3; path=/; domain=.$rootDomain",
+        "platform=$platformVal; path=/; domain=.$rootDomain",
+      )
+      for (c in cookies) {
+        cm.setCookie(targetUrl, c)
+      }
+      cm.flush()
+    } catch (_: Throwable) {
+    }
+  }
+
   fun parseViewKey(url: String): String {
     return try {
       val jUri = java.net.URI(url)
@@ -101,8 +128,10 @@ object WebViewExtractorEngine {
       fun qp(key: String): String? =
         Regex("""(?:^|&)$key=([^&]+)""").find(query)?.groupValues?.get(1)
       val path = jUri.path.orEmpty()
-      qp("v")
+      qp("viewkey")
+        ?: qp("v")
         ?: qp("id")
+        ?: Regex("""viewkey=([a-zA-Z0-9_-]+)""").find(url)?.groupValues?.get(1)
         ?: Regex("""/embed/([a-zA-Z0-9_-]+)""").find(url)?.groupValues?.get(1)
         ?: Regex("""/video[._/-]?([a-zA-Z0-9_-]+)""", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1)
         ?: Regex("""/videos/[^/]+-([a-zA-Z0-9]+)$""").find(path)?.groupValues?.get(1)
@@ -136,6 +165,7 @@ object WebViewExtractorEngine {
       return@withContext Result.failure(IllegalArgumentException("Please enter a valid video URL starting with https://"))
     }
 
+    seedGenericAccessCookies(cleanUrl, mobileMode = true)
     val viewKey = parseViewKey(cleanUrl)
     val siteName = inferSiteName(cleanUrl)
 
@@ -311,7 +341,7 @@ object WebViewExtractorEngine {
                 });
             }
 
-            function checkUniversalStreams() {
+            async function checkUniversalStreams() {
                 attempts++;
                 try {
                     var defs = [];
@@ -319,7 +349,69 @@ object WebViewExtractorEngine {
                     var customThumb = '';
                     var customDur = 0;
 
-                    // 1. JWPlayer / Plyr / VideoJS instances
+                    // 1. Player flashvars_* / MGP / qualityItems_*
+                    var fvKey = Object.keys(window).find(function(k) { return k.indexOf('flashvars') === 0; });
+                    var fv = fvKey ? window[fvKey] : null;
+                    if (!fv && window.MGP && window.MGP.players) {
+                        var pKeys = Object.keys(window.MGP.players);
+                        if (pKeys.length > 0 && window.MGP.players[pKeys[0]].settings) {
+                            fv = window.MGP.players[pKeys[0]].settings();
+                        }
+                    }
+                    if (fv && fv.mediaDefinitions && fv.mediaDefinitions.length > 0) {
+                        window.__wlUniversalProbeRunning = true;
+                        await resolveFlashvarsDefinitions(fv);
+                        return;
+                    }
+
+                    var qiKey = Object.keys(window).find(function(k) { return k.indexOf('qualityItems_') === 0; });
+                    if (qiKey && Array.isArray(window[qiKey]) && window[qiKey].length > 0) {
+                        for (var i = 0; i < window[qiKey].length; i++) {
+                            var item = window[qiKey][i];
+                            addDef(defs, item.text || item.quality, item.url, item.url && item.url.indexOf('.m3u8') !== -1 ? 'hls' : 'mp4');
+                        }
+                    }
+
+                    // 2. HTML5 player objects (html5player / xplayerSettings / stream_data)
+                    if (window.html5player) {
+                        var hp = window.html5player;
+                        if (hp.url_high) addDef(defs, '720', hp.url_high, 'mp4');
+                        if (hp.url_low) addDef(defs, '360', hp.url_low, 'mp4');
+                        if (hp.url_hls) addDef(defs, '1080', hp.url_hls, 'hls');
+                        if (hp.video_title) customTitle = hp.video_title;
+                        if (hp.url_thumb) customThumb = hp.url_thumb;
+                    }
+
+                    if (window.initials && window.initials.xplayerSettings && window.initials.xplayerSettings.sources) {
+                        var xSrc = window.initials.xplayerSettings.sources;
+                        if (xSrc.standard) {
+                            Object.keys(xSrc.standard).forEach(function(fmtKey) {
+                                var arr = xSrc.standard[fmtKey];
+                                if (Array.isArray(arr)) {
+                                    arr.forEach(function(s) {
+                                        addDef(defs, s.quality || s.label || '720', s.url || s.fallback, fmtKey);
+                                    });
+                                }
+                            });
+                        }
+                        if (xSrc.hls && xSrc.hls.url) {
+                            addDef(defs, '1080', xSrc.hls.url, 'hls');
+                        }
+                    }
+
+                    if (window.stream_data) {
+                        var sd = window.stream_data;
+                        ['4k', '2160p', '1080p', '720p', '480p', '320p', '240p', 'm3u8', 'main'].forEach(function(k) {
+                            var val = sd[k];
+                            if (Array.isArray(val) && val.length > 0 && val[0]) {
+                                addDef(defs, k === '4k' ? '2160' : k, val[0], k === 'm3u8' ? 'hls' : 'mp4');
+                            } else if (typeof val === 'string' && val.indexOf('http') === 0) {
+                                addDef(defs, k === '4k' ? '2160' : k, val, k === 'm3u8' ? 'hls' : 'mp4');
+                            }
+                        });
+                    }
+
+                    // 3. JWPlayer / Plyr / VideoJS instances
                     if (typeof window.jwplayer === 'function') {
                         try {
                             var jw = window.jwplayer();
@@ -397,6 +489,40 @@ object WebViewExtractorEngine {
                 }
             }
 
+            async function resolveFlashvarsDefinitions(fv) {
+                var rawDefs = fv.mediaDefinitions || [];
+                var finalDefs = [];
+                for (var i = 0; i < rawDefs.length; i++) {
+                    var d = rawDefs[i];
+                    if (!d || !d.videoUrl) continue;
+                    var u = String(d.videoUrl);
+                    var fmt = String(d.format || '').toLowerCase();
+                    if (u.indexOf('get_media') !== -1 || u.indexOf('/media/mp4') !== -1 || (fmt === 'mp4' && Array.isArray(d.quality))) {
+                        try {
+                            var resp = await fetch(u, { credentials: 'include' });
+                            if (resp.ok) {
+                                var arr = await resp.json();
+                                if (Array.isArray(arr)) {
+                                    for (var j = 0; j < arr.length; j++) {
+                                        if (arr[j] && arr[j].videoUrl) finalDefs.push(arr[j]);
+                                    }
+                                }
+                            }
+                        } catch (err) {}
+                    } else {
+                        finalDefs.push(d);
+                    }
+                }
+                if (finalDefs.length === 0) finalDefs = rawDefs;
+                sendPayload({
+                    title: fv.video_title || getCleanTitle(),
+                    thumb: fv.image_url || getMeta('og:image') || '',
+                    duration: Number(fv.video_duration || getMeta('video:duration') || 0),
+                    uploader: getUploader(),
+                    defs: finalDefs
+                });
+            }
+
             function sendPayload(obj) {
                 if (window.WeLoadBridge && window.WeLoadBridge.onResult) {
                     window.WeLoadBridge.onResult(JSON.stringify(obj));
@@ -414,7 +540,7 @@ object WebViewExtractorEngine {
         ): android.webkit.WebResourceResponse? {
           val reqUrl = request?.url?.toString() ?: ""
           val lower = reqUrl.lowercase()
-          if ((lower.contains(".m3u8") || lower.contains(".mp4")) &&
+          if ((lower.contains(".m3u8") || lower.contains(".mp4") || lower.contains("get_media") || lower.contains("/media/mp4")) &&
             !lower.contains("preview") &&
             !lower.contains("thumb")
           ) {
@@ -533,6 +659,11 @@ object WebViewExtractorEngine {
           is JsonObject, null -> 0
         }
 
+        if (videoUrl.contains("get_media") || videoUrl.contains("/media/mp4")) {
+          formats.add(VideoStreamVariant("GET_MEDIA", 0, "GET_MEDIA", videoUrl))
+          continue
+        }
+
         val resolvedHeight = if (height > 0) height else inferHeightFromUrl(videoUrl)
         val qualityLabel = if (resolvedHeight > 0) "${resolvedHeight}p" else "Auto"
         val isDef = (d["defaultQuality"] as? JsonPrimitive)?.booleanOrNull ?: false
@@ -586,7 +717,9 @@ object WebViewExtractorEngine {
     siteName: String,
   ): ExtractedWebVideo? {
     return try {
-      val cookies = safeGetWebViewCookies(pageUrl)
+      val cookies = safeGetWebViewCookies(pageUrl).ifBlank {
+        "age_verified=1; accessAgeDisclaimerPH=1; platform=mobile"
+      }
       val html = httpGetString(pageUrl, pageUrl, cookies, DEFAULT_MOBILE_UA) ?: return null
 
       val title = (Regex(
@@ -613,6 +746,35 @@ object WebViewExtractorEngine {
         ?: 0L
 
       val formats = mutableListOf<VideoStreamVariant>()
+
+      val flashvarsMatch = Regex("""var\s+flashvars_\d+\s*=\s*(\{.*?\});\s*\n""", RegexOption.DOT_MATCHES_ALL).find(html)
+      if (flashvarsMatch != null) {
+        runCatching {
+          val fvJson = jsonParser.parseToJsonElement(flashvarsMatch.groupValues[1]).jsonObject
+          val mediaDefs = (fvJson["mediaDefinitions"] as? JsonArray) ?: JsonArray(emptyList())
+          for (elem in mediaDefs) {
+            val d = elem as? JsonObject ?: continue
+            val vUrl = d.str("videoUrl").replace("\\/", "/").trim()
+            if (!vUrl.startsWith("http")) continue
+            if (vUrl.contains("get_media") || vUrl.contains("/media/mp4")) {
+              formats.add(VideoStreamVariant("GET_MEDIA", 0, "GET_MEDIA", vUrl))
+            } else {
+              val fmt = if (d.str("format").equals("hls", true) || vUrl.contains(".m3u8")) "HLS" else "MP4"
+              val q = d.str("quality").filter { it.isDigit() }.toIntOrNull() ?: inferHeightFromUrl(vUrl)
+              formats.add(VideoStreamVariant("${q}p", q, fmt, vUrl))
+            }
+          }
+        }
+      }
+      Regex("""setVideoUrlHigh\(['"](https?://[^'"]+)['"]\)""").find(html)?.groupValues?.get(1)?.let { u ->
+        formats.add(VideoStreamVariant("720p", 720, "MP4", u))
+      }
+      Regex("""setVideoUrlLow\(['"](https?://[^'"]+)['"]\)""").find(html)?.groupValues?.get(1)?.let { u ->
+        formats.add(VideoStreamVariant("360p", 360, "MP4", u))
+      }
+      Regex("""setVideoHLS\(['"](https?://[^'"]+)['"]\)""").find(html)?.groupValues?.get(1)?.let { u ->
+        formats.add(VideoStreamVariant("1080p", 1080, "HLS", u))
+      }
 
       val sourceMatches = Regex(
         """<(?:video|source)[^>]+src=["'](https?://[^"']+\.(?:mp4|m3u8)[^"']*)["'][^>]*>""",
@@ -672,7 +834,26 @@ object WebViewExtractorEngine {
     val expanded = mutableListOf<VideoStreamVariant>()
 
     for (fmt in rawFormats) {
-      if (fmt.formatType == "HLS" && fmt.videoUrl.contains(".m3u8")) {
+      if (fmt.formatType == "GET_MEDIA" || fmt.videoUrl.contains("get_media") || fmt.videoUrl.contains("/media/mp4")) {
+        runCatching {
+          val jsonStr = httpGetString(fmt.videoUrl, pageUrl, cookies, userAgent)
+          if (!jsonStr.isNullOrBlank()) {
+            val arr = (jsonParser.parseToJsonElement(jsonStr) as? JsonArray) ?: JsonArray(emptyList())
+            for (elem in arr) {
+              val item = elem as? JsonObject ?: continue
+              val u = item.str("videoUrl").replace("\\/", "/").trim()
+              if (u.startsWith("http")) {
+                val h = item.str("quality").filter { it.isDigit() }.toIntOrNull()
+                  ?: item.str("height").filter { it.isDigit() }.toIntOrNull()
+                  ?: inferHeightFromUrl(u)
+                val type = if (u.contains(".m3u8") || item.str("format").equals("hls", true)) "HLS" else "MP4"
+                val isDef = (item["defaultQuality"] as? JsonPrimitive)?.booleanOrNull ?: false
+                expanded.add(VideoStreamVariant("${h}p", h, type, u, isDef))
+              }
+            }
+          }
+        }
+      } else if (fmt.formatType == "HLS" && fmt.videoUrl.contains(".m3u8")) {
         if (fmt.height > 0 && !fmt.videoUrl.contains("master")) {
           expanded.add(fmt)
         }
@@ -699,7 +880,7 @@ object WebViewExtractorEngine {
 
     val deduped = LinkedHashMap<String, VideoStreamVariant>()
     for (f in expanded) {
-      if (f.videoUrl.isBlank()) continue
+      if (f.videoUrl.isBlank() || f.formatType == "GET_MEDIA") continue
       val key = "${f.formatType}_${f.height}"
       if (!deduped.containsKey(key)) {
         deduped[key] = f

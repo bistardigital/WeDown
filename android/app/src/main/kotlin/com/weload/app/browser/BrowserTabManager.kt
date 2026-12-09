@@ -826,6 +826,7 @@ class BrowserTabManager(private val activityContext: Context) {
       override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         if (!url.isNullOrBlank()) {
+          WebViewExtractorEngine.seedGenericAccessCookies(url, mobileMode = !session.isDesktopMode.value)
           if (url != session.url.value) {
             session.liveDetectedVideo.value = null
             session.sniffedStreamUrls.clear()
@@ -1232,7 +1233,7 @@ class BrowserTabManager(private val activityContext: Context) {
               });
           }
 
-          function detectLiveStreams() {
+          async function detectLiveStreams() {
               try {
                   var rawDefs = [];
                   var title = document.title || 'Video';
@@ -1245,6 +1246,60 @@ class BrowserTabManager(private val activityContext: Context) {
                   if (ogImg && ogImg.content) thumb = ogImg.content;
                   var ogDur = document.querySelector('meta[property="video:duration"]');
                   if (ogDur && ogDur.content) duration = Number(ogDur.content) || 0;
+
+                  var fvKey = Object.keys(window).find(function(k) { return k.indexOf('flashvars') === 0; });
+                  var fv = fvKey ? window[fvKey] : null;
+                  if (fv && fv.mediaDefinitions) {
+                      title = fv.video_title || title;
+                      thumb = fv.image_url || thumb;
+                      duration = Number(fv.video_duration || duration) || 0;
+                      rawDefs = fv.mediaDefinitions.slice();
+                  } else {
+                      var qiKey = Object.keys(window).find(function(k) { return k.indexOf('qualityItems_') === 0; });
+                      if (qiKey && Array.isArray(window[qiKey])) {
+                          window[qiKey].forEach(function(item) {
+                              addLiveDef(rawDefs, item.text || item.quality, item.url, item.url && item.url.indexOf('.m3u8') !== -1 ? 'hls' : 'mp4');
+                          });
+                      }
+                  }
+
+                  if (window.html5player) {
+                      var hp = window.html5player;
+                      if (hp.url_high) addLiveDef(rawDefs, '720', hp.url_high, 'mp4');
+                      if (hp.url_low) addLiveDef(rawDefs, '360', hp.url_low, 'mp4');
+                      if (hp.url_hls) addLiveDef(rawDefs, '1080', hp.url_hls, 'hls');
+                      if (hp.video_title) title = hp.video_title;
+                      if (hp.url_thumb) thumb = hp.url_thumb;
+                  }
+
+                  if (window.initials && window.initials.xplayerSettings && window.initials.xplayerSettings.sources) {
+                      var xSrc = window.initials.xplayerSettings.sources;
+                      if (xSrc.standard) {
+                          Object.keys(xSrc.standard).forEach(function(fmtKey) {
+                              var arr = xSrc.standard[fmtKey];
+                              if (Array.isArray(arr)) {
+                                  arr.forEach(function(s) {
+                                      addLiveDef(rawDefs, s.quality || s.label || '720', s.url || s.fallback, fmtKey);
+                                  });
+                              }
+                          });
+                      }
+                      if (xSrc.hls && xSrc.hls.url) {
+                          addLiveDef(rawDefs, '1080', xSrc.hls.url, 'hls');
+                      }
+                  }
+
+                  if (window.stream_data) {
+                      var sd = window.stream_data;
+                      ['4k', '2160p', '1080p', '720p', '480p', '320p', '240p', 'm3u8', 'main'].forEach(function(k) {
+                          var val = sd[k];
+                          if (Array.isArray(val) && val.length > 0 && val[0]) {
+                              addLiveDef(rawDefs, k === '4k' ? '2160' : k, val[0], k === 'm3u8' ? 'hls' : 'mp4');
+                          } else if (typeof val === 'string' && val.indexOf('http') === 0) {
+                              addLiveDef(rawDefs, k === '4k' ? '2160' : k, val, k === 'm3u8' ? 'hls' : 'mp4');
+                          }
+                      });
+                  }
 
                   if (typeof window.jwplayer === 'function') {
                       try {
@@ -1283,6 +1338,30 @@ class BrowserTabManager(private val activityContext: Context) {
 
                   if (!rawDefs || rawDefs.length === 0) return;
 
+                  var finalDefs = [];
+                  for (var i = 0; i < rawDefs.length; i++) {
+                      var d = rawDefs[i];
+                      if (!d || !d.videoUrl) continue;
+                      var u = String(d.videoUrl);
+                      var fmt = String(d.format || '').toLowerCase();
+                      if (u.indexOf('get_media') !== -1 || u.indexOf('/media/mp4') !== -1 || (fmt === 'mp4' && Array.isArray(d.quality))) {
+                          try {
+                              var resp = await fetch(u, { credentials: 'include' });
+                              if (resp.ok) {
+                                  var arr = await resp.json();
+                                  if (Array.isArray(arr)) {
+                                      for (var j = 0; j < arr.length; j++) {
+                                          if (arr[j] && arr[j].videoUrl) finalDefs.push(arr[j]);
+                                      }
+                                  }
+                              }
+                          } catch (e) {}
+                      } else {
+                          finalDefs.push(d);
+                      }
+                  }
+                  if (finalDefs.length === 0) finalDefs = rawDefs;
+
                   var uploaderEl = document.querySelector('[rel="author"], .author-name, .uploader-name');
                   var uploader = uploaderEl ? (uploaderEl.textContent || '').trim() : (window.location.hostname || 'WeLoad');
 
@@ -1293,7 +1372,7 @@ class BrowserTabManager(private val activityContext: Context) {
                           thumb: thumb,
                           duration: duration,
                           uploader: uploader,
-                          defs: rawDefs
+                          defs: finalDefs
                       }));
                   }
               } catch (err) {}

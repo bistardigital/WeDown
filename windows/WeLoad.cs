@@ -3440,10 +3440,27 @@ namespace WeLoadWindows
 
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
                 var sharedJar = new CookieContainer();
+                Action<string> seedGenericCookies = target =>
+                {
+                    try
+                    {
+                        var uObj = new Uri(target);
+                        string domain = uObj.Host.StartsWith("www.") ? uObj.Host.Substring(3) : uObj.Host;
+                        string[] parts = domain.Split('.');
+                        if (parts.Length >= 2) domain = parts[parts.Length - 2] + "." + parts[parts.Length - 1];
+                        sharedJar.Add(new Cookie("age_verified", "1", "/", "." + domain));
+                        sharedJar.Add(new Cookie("age_pass", "1", "/", "." + domain));
+                        sharedJar.Add(new Cookie("accessAgeDisclaimerPH", "1", "/", "." + domain));
+                        sharedJar.Add(new Cookie("accessAgeDisclaimerUK", "1", "/", "." + domain));
+                        sharedJar.Add(new Cookie("platform", "pc", "/", "." + domain));
+                    }
+                    catch { }
+                };
 
                 string finalPageUrl = url;
                 Func<string, string, bool, string> fetchWebText = (targetUrl, referer, isMainPage) =>
                 {
+                    seedGenericCookies(targetUrl);
                     var req = (HttpWebRequest)WebRequest.Create(targetUrl);
                     req.Method = "GET";
                     req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3620,7 +3637,24 @@ namespace WeLoadWindows
 
             var qualityMap = new Dictionary<int, string>();
 
-            // 1. JSON-LD VideoObject + JS player quality objects (including protocol-relative //cdn...)
+            // 1. Generic HTML5 player setters & stream_data / KVS quality objects
+            var pHigh = Regex.Match(html, @"setVideoUrlHigh\(\s*['""]([^'""]+)['""]\s*\)");
+            var pLow = Regex.Match(html, @"setVideoUrlLow\(\s*['""]([^'""]+)['""]\s*\)");
+            var pHls = Regex.Match(html, @"setVideoHLS\(\s*['""]([^'""]+)['""]\s*\)");
+            if (pHigh.Success) qualityMap[720] = UnescapeJsonUrl(pHigh.Groups[1].Value);
+            if (pLow.Success) qualityMap[360] = UnescapeJsonUrl(pLow.Groups[1].Value);
+            if (pHls.Success && !qualityMap.ContainsKey(1080)) qualityMap[1080] = UnescapeJsonUrl(pHls.Groups[1].Value);
+
+            int[] stdHeights = new int[] { 2160, 1440, 1080, 720, 480, 360, 240 };
+            foreach (int h in stdHeights)
+            {
+                var arrM = Regex.Match(html, string.Format(@"['""](?:m3u8_)?{0}p?['""]\s*:\s*\[\s*['""](https?:[^'""]+)['""]", h), RegexOptions.IgnoreCase);
+                if (arrM.Success && !qualityMap.ContainsKey(h)) qualityMap[h] = UnescapeJsonUrl(arrM.Groups[1].Value);
+                var mp4M = Regex.Match(html, string.Format(@"""{0}p""\s*:\s*""(https?:[^""]+\.mp4[^""]*)""", h), RegexOptions.IgnoreCase);
+                if (mp4M.Success && !qualityMap.ContainsKey(h)) qualityMap[h] = UnescapeJsonUrl(mp4M.Groups[1].Value);
+            }
+
+            // 2. JSON-LD VideoObject + JS player quality objects (including protocol-relative //cdn...)
             string ldTitle = null;
             string ldThumb = null;
             long ldDurationSec = 0;

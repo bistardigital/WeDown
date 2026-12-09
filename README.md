@@ -1,7 +1,7 @@
 # WeLoad — Universal 4K Video, Best Audio & Playlist Downloader
 
 > **App Name:** WeLoad  
-> **Version:** `v1.6.1`  
+> **Version:** `v1.6.2`  
 > **Platforms:** Android 7.0–15+ (`com.weload.app` — Kotlin / Jetpack Compose / Material 3) & Windows 10/11 (`.NET` C# WinForms + Single-File Setup Wizard)
 
 ---
@@ -41,7 +41,7 @@ WeLoad/
 ├── assets/
 │   └── weload_logo.png              <- অফিশিয়াল 512x512 WeLoad লোগো
 ├── android/                         <- WeLoad Android অ্যাপ (Kotlin + Jetpack Compose)
-│   ├── app/build.gradle.kts         <- Package ID: com.weload.app (v1.6.1)
+│   ├── app/build.gradle.kts         <- Package ID: com.weload.app (v1.6.2)
 │   ├── keystore.properties.example  <- রিলিজ সাইনিং কী-স্টোর টেমপ্লেট (হার্ডকোড মুক্ত)
 │   ├── app/src/main/                <- UI, ইঞ্জিন ও আইকন রিসোর্স
 │   └── app/src/test/                <- অটোমেটেড ইউনিট ও লাইভ নেটওয়ার্ক টেস্ট
@@ -52,7 +52,7 @@ WeLoad/
 │   ├── build.bat                    <- ১-ক্লিক কম্পাইলার স্ক্রিপ্ট
 │   └── bin/                         <- yt-dlp.exe ও ffmpeg.exe
 └── releases/                        <- সরাসরি ইনস্টল ও ব্যবহারের জন্য বিল্ড করা ফাইল
-    ├── WeLoad-v1.6.1.apk            <- সাইন্ড অ্যান্ড্রয়েড রিলিজ APK (com.weload.app v1.6.1)
+    ├── WeLoad-v1.6.2.apk            <- সাইন্ড অ্যান্ড্রয়েড রিলিজ APK (com.weload.app v1.6.2)
     ├── WeLoad.exe                   <- পোর্টেবল উইন্ডোজ অ্যাপ
     └── WeLoad-Setup.exe             <- ফুল উইন্ডোজ সেটআপ ইনস্টলার (yt-dlp + FFmpeg সহ)
 ```

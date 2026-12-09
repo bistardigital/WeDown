@@ -113,7 +113,7 @@ fun isSupportedSocialUrl(url: String?): Boolean {
   return socialHosts.any { it in u } ||
     isAudioCentricUrl(u) ||
     clean.endsWith(".mp4") || clean.endsWith(".m3u8") || clean.endsWith(".webm") || clean.endsWith(".mov") ||
-    "/video" in u || "/watch" in u || "/reel" in u || "/shorts/" in u || "/embed/" in u || "/track/" in u
+    "/video" in u || "/watch" in u || "/reel" in u || "/shorts/" in u || "/embed/" in u || "viewkey=" in u || "/track/" in u
 }
 
 private fun resolveShareableUri(context: Context, file: File): Uri? {
