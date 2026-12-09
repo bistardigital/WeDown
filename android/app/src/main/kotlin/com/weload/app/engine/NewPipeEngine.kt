@@ -283,6 +283,7 @@ object NewPipeEngine {
     var playlistTitle: String? = null
     var playlistAuthor: String? = null
     var playlistThumb: String? = null
+    var lastBrowseBody: String? = null
 
     // Strategy A: Innertube /next endpoint (works for RD/RDAMVM Radio Mixes and watch?v=...&list=...)
     if (seedVideoId != null || listId.startsWith("RD")) {
@@ -353,6 +354,7 @@ object NewPipeEngine {
           if (!resp.isSuccessful) null else resp.body?.string()
         }
         if (!bodyStr.isNullOrBlank()) {
+          lastBrowseBody = bodyStr
           val parsed = parseInnertubePlaylistJson(bodyStr, ytMusic)
           if (parsed.second.isNotEmpty()) {
             playlistTitle = parsed.first.first ?: playlistTitle
@@ -361,6 +363,49 @@ object NewPipeEngine {
             entries.addAll(parsed.second)
           }
         }
+      }
+    }
+
+    // Load beyond the first page: Mixes via repeated /next seeded by the last track,
+    // regular playlists / albums via /browse continuation tokens.
+    val webCtx = """"context": {"client": {"clientName": "WEB","clientVersion": "2.20241126.01.00","hl": "en","gl": "US"}}"""
+    fun postInnertube(endpoint: String, payload: String): String? = runCatching {
+      val req = Request.Builder()
+        .url("https://www.youtube.com/youtubei/v1/$endpoint?prettyPrint=false")
+        .header("User-Agent", DESKTOP_USER_AGENT)
+        .header("Content-Type", "application/json")
+        .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        .build()
+      httpClient.newCall(req).execute().use { resp -> if (resp.isSuccessful) resp.body?.string() else null }
+    }.getOrNull()
+
+    if (entries.isNotEmpty() && listId.startsWith("RD")) {
+      var rounds = 0
+      while (rounds < 12 && entries.size < 300) {
+        rounds++
+        val lastId = extractVideoId(entries.last().url) ?: break
+        val body = postInnertube("next", """{"videoId": "$lastId","playlistId": "$listId",$webCtx}""") ?: break
+        val more = runCatching { parseInnertubePlaylistJson(body, ytMusic).second }.getOrDefault(emptyList())
+        val known = entries.map { it.url }.toHashSet()
+        val fresh = more.filter { it.url !in known }
+        if (fresh.isEmpty()) break
+        entries.addAll(fresh)
+      }
+    } else if (entries.isNotEmpty() && !listId.startsWith("RD")) {
+      var browseBody: String? = lastBrowseBody
+      var rounds = 0
+      while (rounds < 40 && entries.size < 3000) {
+        rounds++
+        val token = browseBody?.let {
+          Regex(""""continuationCommand"\s*:\s*\{[^{}]*?"token"\s*:\s*"([^"]+)"""").find(it)?.groupValues?.get(1)
+        } ?: break
+        val body = postInnertube("browse", """{"continuation": "$token",$webCtx}""") ?: break
+        browseBody = body
+        val more = runCatching { parseInnertubePlaylistJson(body, ytMusic).second }.getOrDefault(emptyList())
+        val known = entries.map { it.url }.toHashSet()
+        val fresh = more.filter { it.url !in known }
+        if (fresh.isEmpty()) break
+        entries.addAll(fresh)
       }
     }
 

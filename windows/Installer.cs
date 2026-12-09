@@ -370,7 +370,7 @@ namespace WeLoadSetup
                     if (key != null)
                     {
                         key.SetValue("DisplayName", "WeLoad");
-                        key.SetValue("DisplayVersion", "1.6.0");
+                        key.SetValue("DisplayVersion", "1.6.1");
                         key.SetValue("Publisher", "WeLoad Team");
                         key.SetValue("DisplayIcon", File.Exists(icoPath) ? icoPath : exePath);
                         key.SetValue("InstallLocation", targetDir);
