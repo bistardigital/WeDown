@@ -131,8 +131,34 @@ object NewPipeEngine {
     }
   }
 
+  /** True for channel / profile / artist URLs: /channel/UC..., /@handle, /c/name, /user/name. */
+  internal fun isChannelUrl(rawUrl: String): Boolean {
+    val u = rawUrl.trim().lowercase().substringBefore('#')
+    if (!("youtube.com" in u)) return false
+    if ("watch?v=" in u || "/playlist?" in u || "/shorts/" in u) return false
+    return Regex("""youtube\.com/(channel/uc[a-z0-9_-]+|browse/uc[a-z0-9_-]+|@[^/?\s]+|c/[^/?\s]+|user/[^/?\s]+)""").containsMatchIn(u)
+  }
+
+  private fun resolveChannelUploadsListId(rawUrl: String): String? {
+    val clean = rawUrl.trim().substringBefore('#').substringBefore('?')
+      .replace("music.youtube.com", "www.youtube.com")
+    val direct = Regex("""/(?:channel|browse)/(UC[A-Za-z0-9_-]{22})""").find(clean)?.groupValues?.get(1)
+    val channelId = direct ?: runCatching {
+      val base = Regex("""(https://www\.youtube\.com/(?:@[^/]+|c/[^/]+|user/[^/]+))""").find(clean)?.groupValues?.get(1) ?: clean
+      org.schabi.newpipe.extractor.channel.ChannelInfo.getInfo(ServiceList.YouTube, base).id
+    }.getOrNull()
+    return channelId?.takeIf { it.startsWith("UC") && it.length > 2 }?.let { "UU" + it.substring(2) }
+  }
+
   fun fetchInfo(rawUrl: String, preferPlaylist: Boolean = false): MediaInfo {
     ensureInit()
+    if (isChannelUrl(rawUrl)) {
+      val uploadsId = resolveChannelUploadsListId(rawUrl)
+        ?: throw IllegalStateException("Could not resolve this channel / profile. Try the channel's /videos link.")
+      val info = fetchPlaylistInfo(rawUrl, uploadsId, null, isYtMusicUrl(rawUrl))
+      if (info.entries.isEmpty()) throw IllegalStateException("No public videos found on this channel.")
+      return info
+    }
     val ytMusic = isYtMusicUrl(rawUrl)
     val videoId = extractVideoId(rawUrl)
     val listId = extractPlaylistId(rawUrl)
@@ -475,7 +501,7 @@ object NewPipeEngine {
     outDir.mkdirs()
 
     val url = normalizeUrl(rawUrl)
-    onProgress(-1f, 0, "Preparing stream…")
+    onProgress(-1f, 0, "Preparing streamâ€¦")
 
     var data = extractSingleVideo(url, forceRefresh = false)
     checkCanceled(processId)
@@ -895,7 +921,7 @@ object NewPipeEngine {
     if (audio.isVideo) {
       val tempMuxed = File(workDir, "yt_muxed_audio_$processId.mp4")
       downloadStreamToFile(processId, audio.url, audio.userAgent, audio.contentLength, tempMuxed, 0f, 90f, onProgress)
-      onProgress(93f, 0, "Extracting pure audio track…")
+      onProgress(93f, 0, "Extracting pure audio trackâ€¦")
       val extractedOk = if (format == AudioFormat.MP3) {
         extractAdtsAudioFromMp4(tempMuxed, tempOut) || extractAudioTrackFromMp4(tempMuxed, tempOut)
       } else {
@@ -960,7 +986,7 @@ object NewPipeEngine {
 
     val savedFiles = mutableListOf<File>()
     if (options.embedCoverArt) {
-      onProgress(96f, 0, "Adding Music Cover & metadata…")
+      onProgress(96f, 0, "Adding Music Cover & metadataâ€¦")
       val thumbUrl = options.thumbnailUrl
         ?: upgradeYouTubeThumbnailUrl(data.thumbnail, data.videoId)
       val coverPair = thumbUrl?.let { fetchCoverArtBytes(it, data.videoId) }
@@ -1074,7 +1100,7 @@ object NewPipeEngine {
       }
     }
 
-    onProgress(95f, 0, "Merging video & audio…")
+    onProgress(95f, 0, "Merging video & audioâ€¦")
     val muxedOk = runCatching {
       muxVideoAndAudio(tmpVideo, tmpAudio, tempFinal)
       tempFinal.exists() && tempFinal.length() > 0
@@ -1358,7 +1384,7 @@ object NewPipeEngine {
     val detail = buildString {
       if (total > 0) append("%.1f MB".format(total / 1048576.0))
       else append("%.1f MB".format(downloaded / 1048576.0))
-      if (speedBps > 0) append(" • ").append("%.1f MB/s".format(speedBps / 1048576.0))
+      if (speedBps > 0) append(" â€¢ ").append("%.1f MB/s".format(speedBps / 1048576.0))
     }
     onProgress(pct.coerceIn(0f, 100f), eta, detail)
   }
