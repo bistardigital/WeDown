@@ -22,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import com.weload.app.browser.BrowserTabManager
-import com.weload.app.engine.WebViewExtractorEngine
 import com.weload.app.ui.MainScreen
 import com.weload.app.ui.MainViewModel
 import com.weload.app.ui.extractUrl
@@ -40,7 +39,6 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
-    WebViewExtractorEngine.ensureAgeCookies(mobileMode = true)
     browserTabManager = BrowserTabManager(this)
     requestPermissionsIfNeeded()
     handleIncomingIntent(intent)

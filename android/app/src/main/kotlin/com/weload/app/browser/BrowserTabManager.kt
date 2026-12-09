@@ -103,12 +103,11 @@ class BrowserTabSession(
 }
 
 /**
- * Full Multi-Tab Mobile Browser + 3-Layer AdBlocker Shield + Live Video Stream Sniffer
- * (Merged 100% from PHDownloader_Project / Videoload v1.5).
+ * Full Multi-Tab Mobile Browser + 3-Layer AdBlocker Shield + Live Video Stream Sniffer.
  */
 class BrowserTabManager(private val activityContext: Context) {
 
-  private val prefs = activityContext.getSharedPreferences("weload_browser_tabs_v15", Context.MODE_PRIVATE)
+  private val prefs = activityContext.getSharedPreferences("weload_browser_tabs_v16", Context.MODE_PRIVATE)
 
   val tabs = mutableStateListOf<BrowserTabSession>()
   val bookmarks = mutableStateListOf<BookmarkItem>()
@@ -116,9 +115,12 @@ class BrowserTabManager(private val activityContext: Context) {
   val activeTabId: MutableState<String> = mutableStateOf("")
   val isIncognito: MutableState<Boolean> = mutableStateOf(false)
 
-  // Search Engine Preference: "DUCKDUCKGO" (default), "PORNHUB", "GOOGLE", or "YOUTUBE"
-  val searchEngine: MutableState<String> =
-    mutableStateOf(prefs.getString("search_engine", "DUCKDUCKGO") ?: "DUCKDUCKGO")
+  // Search Engine Preference: "DUCKDUCKGO" (default), "GOOGLE", or "YOUTUBE"
+  val searchEngine: MutableState<String> = mutableStateOf(
+    (prefs.getString("search_engine", "DUCKDUCKGO") ?: "DUCKDUCKGO").let { saved ->
+      if (saved in listOf("DUCKDUCKGO", "GOOGLE", "YOUTUBE")) saved else "DUCKDUCKGO"
+    }
+  )
 
   // 3-Switch AdBlocker Settings & Stats
   val adBlockEnabled: MutableState<Boolean> = mutableStateOf(prefs.getBoolean("adblock_enabled", true))
@@ -127,8 +129,9 @@ class BrowserTabManager(private val activityContext: Context) {
   val blockedAdsCount: MutableIntState = mutableIntStateOf(prefs.getInt("blocked_ads_count", 0))
 
   fun setSearchEngineMode(mode: String) {
-    searchEngine.value = mode
-    prefs.edit().putString("search_engine", mode).apply()
+    val cleanMode = if (mode in listOf("DUCKDUCKGO", "GOOGLE", "YOUTUBE")) mode else "DUCKDUCKGO"
+    searchEngine.value = cleanMode
+    prefs.edit().putString("search_engine", cleanMode).apply()
   }
 
   // Triggered when user taps an injected "Download" button on a video or card inside the webpage
@@ -265,14 +268,12 @@ class BrowserTabManager(private val activityContext: Context) {
     val targetUrl = when {
       input.startsWith("http://") || input.startsWith("https://") -> input
       input.contains(".") && !input.contains(" ") -> "https://$input"
-      searchEngine.value == "PORNHUB" ->
-        "https://www.pornhub.com/video/search?search=${android.net.Uri.encode(input)}"
       searchEngine.value == "GOOGLE" ->
         "https://www.google.com/search?q=${android.net.Uri.encode(input)}"
       searchEngine.value == "YOUTUBE" ->
         "https://m.youtube.com/results?search_query=${android.net.Uri.encode(input)}"
       else ->
-        "https://duckduckgo.com/?q=${android.net.Uri.encode(input)}&kp=-2"
+        "https://duckduckgo.com/?q=${android.net.Uri.encode(input)}"
     }
     tab.webView.loadUrl(targetUrl)
   }
@@ -282,7 +283,7 @@ class BrowserTabManager(private val activityContext: Context) {
     val url = if (q.isBlank()) {
       DEFAULT_HOME_URL
     } else {
-      "https://duckduckgo.com/?q=${android.net.Uri.encode(q)}&kp=-2"
+      "https://duckduckgo.com/?q=${android.net.Uri.encode(q)}"
     }
     loadUrlInActiveTab(url)
   }
@@ -351,7 +352,6 @@ class BrowserTabManager(private val activityContext: Context) {
   fun clearBrowserCache() {
     try {
       activeTab?.webView?.clearCache(true)
-      WebViewExtractorEngine.ensureAgeCookies(mobileMode = true)
       Toast.makeText(activityContext, "Browser cache cleared", Toast.LENGTH_SHORT).show()
     } catch (_: Throwable) {
     }
@@ -370,7 +370,6 @@ class BrowserTabManager(private val activityContext: Context) {
       tab.progress.intValue = 10
       if (hardReload) {
         tab.webView.clearCache(true)
-        WebViewExtractorEngine.ensureAgeCookies(tab.url.value, mobileMode = !tab.isDesktopMode.value)
       }
       val current = tab.webView.url ?: tab.url.value
       if (!current.isNullOrBlank() && current != "about:blank") {
@@ -385,7 +384,6 @@ class BrowserTabManager(private val activityContext: Context) {
   fun toggleDesktopMode(tab: BrowserTabSession) {
     val nextDesktop = !tab.isDesktopMode.value
     tab.isDesktopMode.value = nextDesktop
-    WebViewExtractorEngine.ensureAgeCookies(tab.url.value, mobileMode = !nextDesktop)
     tab.webView.settings.apply {
       userAgentString = if (nextDesktop) {
         WebViewExtractorEngine.DEFAULT_DESKTOP_UA
@@ -565,7 +563,6 @@ class BrowserTabManager(private val activityContext: Context) {
     val wv = session.webView
     wv.setBackgroundColor(android.graphics.Color.parseColor("#0B0C14"))
 
-    WebViewExtractorEngine.ensureAgeCookies(session.url.value, mobileMode = true)
     try {
       val cm = CookieManager.getInstance()
       cm.setAcceptCookie(true)
@@ -636,8 +633,8 @@ class BrowserTabManager(private val activityContext: Context) {
                 session.title.value = parsed.title
               }
             }
-            // Expand HLS master playlists / get_media endpoints in background so all 1080p/720p/480p/240p options appear!
-            if (parsed.variants.any { it.formatType == "HLS" || it.formatType == "GET_MEDIA" }) {
+            // Expand HLS master playlists in background so all 1080p/720p/480p/240p options appear!
+            if (parsed.variants.any { it.formatType == "HLS" }) {
               runCatching {
                 streamExpandExecutor.execute {
                   val expanded = WebViewExtractorEngine.expandAndSortFormats(
@@ -680,7 +677,7 @@ class BrowserTabManager(private val activityContext: Context) {
           }
         }
       },
-      "PHLiveBrowser",
+      "WeLoadBrowser",
     )
 
     wv.webChromeClient = object : WebChromeClient() {
@@ -697,7 +694,7 @@ class BrowserTabManager(private val activityContext: Context) {
       override fun onReceivedTitle(view: WebView?, title: String?) {
         super.onReceivedTitle(view, title)
         if (!title.isNullOrBlank()) {
-          val cleanTitle = title.replace(" - Pornhub.com", "", ignoreCase = true).trim()
+          val cleanTitle = title.trim()
           session.title.value = cleanTitle
           recordHistory(cleanTitle, session.url.value)
           persistTabsToPrefs()
@@ -861,15 +858,7 @@ class BrowserTabManager(private val activityContext: Context) {
         session.canGoForward.value = view?.canGoForward() == true
         val rawPageTitle = view?.title
         if (!rawPageTitle.isNullOrBlank()) {
-          val cleanTitle = rawPageTitle
-            .replace(
-              Regex(
-                """\s*-\s*(Pornhub\.com|Pornhub|XVIDEOS\.COM|XNXX\.COM|xHamster|SpankBang|Eporner).*$""",
-                RegexOption.IGNORE_CASE,
-              ),
-              "",
-            )
-            .trim()
+          val cleanTitle = rawPageTitle.trim()
           session.title.value = cleanTitle
           if (!url.isNullOrBlank()) {
             recordHistory(cleanTitle, url)
@@ -930,68 +919,21 @@ class BrowserTabManager(private val activityContext: Context) {
   }
 
   companion object {
-    const val DEFAULT_HOME_URL = "https://duckduckgo.com/?kp=-2"
+    const val DEFAULT_HOME_URL = "https://duckduckgo.com/"
 
     private val AD_DOMAINS_AND_KEYWORDS = listOf(
-      "trafficjunky.net",
-      "trafficjunky.com",
-      "ptj.tjunky.com",
-      "adtng.com",
-      "hwcdn.adtng.com",
-      "exoclick.com",
-      "exosrv.com",
-      "realsrv.com",
-      "syndication.realsrv.com",
-      "juicyads.com",
-      "popads.net",
-      "popcash.net",
-      "clickadu.com",
-      "hilltopads.net",
-      "tsyndicate.com",
-      "adsco.re",
       "doubleclick.net",
       "googlesyndication.com",
       "googletagmanager.com",
       "google-analytics.com",
       "adsterra.com",
       "propellerads.com",
-      "eroadvertising.com",
-      "plugrush.com",
-      "trafficstars.com",
-      "trafficfactory.biz",
-      "trafficfactory.com",
-      "crakrevenue.com",
-      "stripchat.com",
-      "chaturbate.com",
-      "livejasmin.com",
-      "jerkmate.com",
-      "bongacams.com",
-      "bonga",
-      "cam4.com",
-      "myfreecams.com",
-      "camsoda.com",
-      "flirt4free.com",
-      "imlive.com",
-      "streamate.com",
-      "xlovecam.com",
-      "brazzersnetwork.com",
-      "brazzers.com",
-      "realitykings.com",
-      "mofosnetwork.com",
-      "twistysnetwork.com",
-      "babesnetwork.com",
-      "digitalplayground.com",
-      "men.com",
-      "nutaku.net",
-      "nutaku.com",
-      "adultfriendfinder.com",
-      "ashleymadison.com",
-      "fuckbook.com",
-      "horny",
-      "adxpansion.com",
-      "ero-advertising.com",
-      "adnium.com",
-      "sunnyads.com",
+      "popads.net",
+      "popcash.net",
+      "clickadu.com",
+      "hilltopads.net",
+      "tsyndicate.com",
+      "adsco.re",
       "richpush.co",
       "evadav.com",
       "galaksion.com",
@@ -1009,45 +951,38 @@ class BrowserTabManager(private val activityContext: Context) {
       "/out.php",
       "/click.php",
       "banner_ad",
-      "adsbytrafficjunky",
       "ad_zone",
       "pop_under",
       "clickunder",
     )
 
     private val SAFE_CONTENT_DOMAINS = listOf(
-      "pornhub.com",
-      "pornhub.org",
-      "phncdn.com",
-      "xvideos.com",
-      "xvideos-cdn.com",
-      "xnxx.com",
-      "xnxx-cdn.com",
-      "xhamster.com",
-      "xhcdn.com",
-      "spankbang.com",
-      "sb-cd.com",
-      "eporner.com",
-      "redtube.com",
-      "rdtcdn.com",
-      "youporn.com",
-      "ypncdn.com",
-      "tube8.com",
-      "thumbzilla.com",
-      "beeg.com",
-      "motherless.com",
       "duckduckgo.com",
       "google.com",
       "youtube.com",
       "youtu.be",
+      "googlevideo.com",
+      "ytimg.com",
       "facebook.com",
+      "fbcdn.net",
       "instagram.com",
+      "cdninstagram.com",
       "tiktok.com",
       "x.com",
       "twitter.com",
+      "twimg.com",
+      "threads.net",
+      "linkedin.com",
       "reddit.com",
+      "redd.it",
+      "soundcloud.com",
+      "bandcamp.com",
+      "spotify.com",
       "vimeo.com",
+      "vimeocdn.com",
       "dailymotion.com",
+      "dmcdn.net",
+      "twitch.tv",
     )
 
     fun isDirectImageAssetUrl(url: String): Boolean {
@@ -1062,17 +997,9 @@ class BrowserTabManager(private val activityContext: Context) {
         clean.endsWith(".svg")
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun isBlockedAdRequest(url: String, currentPageUrl: String = ""): Boolean {
       val lower = url.lowercase()
-      if ((lower.contains("phncdn.com") || lower.contains("xvideos-cdn.com") || lower.contains("xnxx-cdn.com") ||
-          lower.contains("xhcdn.com") || lower.contains("sb-cd.com") || lower.contains("rdtcdn.com") || lower.contains("ypncdn.com")) &&
-        (lower.contains(".mp4") || lower.contains(".m3u8") || lower.contains(".ts") ||
-          lower.contains(".jpg") || lower.contains(".webp") || lower.contains(".js") || lower.contains(".css"))
-      ) {
-        if (!lower.contains("pre_roll") && !lower.contains("preroll") && !lower.contains("vast") && !lower.contains("ad_")) {
-          return false
-        }
-      }
       return AD_DOMAINS_AND_KEYWORDS.any { lower.contains(it) }
     }
 
@@ -1088,8 +1015,7 @@ class BrowserTabManager(private val activityContext: Context) {
         return false
       }
 
-      val currentRoot = currentHost.removePrefix("www.").removePrefix("m.").removePrefix("rt.")
-        .removePrefix("es.").removePrefix("de.").removePrefix("fr.").removePrefix("nl.").removePrefix("jp.")
+      val currentRoot = currentHost.removePrefix("www.").removePrefix("m.")
       if (currentRoot.isNotBlank() && targetHost.contains(currentRoot)) {
         return false
       }
@@ -1097,7 +1023,7 @@ class BrowserTabManager(private val activityContext: Context) {
         return false
       }
 
-      // Block known affiliate/ad-redirect subdomain prefixes when browsing video sites, while allowing normal web domains
+      // Block known affiliate/ad-redirect subdomain prefixes while allowing normal web domains
       val lowerUrl = targetUrl.lowercase()
       val suspiciousRedirect = targetHost.startsWith("ads.") ||
         targetHost.startsWith("ad.") ||
@@ -1119,8 +1045,7 @@ class BrowserTabManager(private val activityContext: Context) {
         lower.contains("/vast/") ||
         lower.contains("preroll") ||
         lower.contains("pre_roll") ||
-        lower.contains("ima3.js") ||
-        (lower.contains("trafficjunky") && lower.contains("xml"))
+        lower.contains("ima3.js")
     }
 
     fun buildEnhancementScript(
@@ -1136,11 +1061,11 @@ class BrowserTabManager(private val activityContext: Context) {
               if (document.head) document.head.appendChild(vp);
           }
 
-          if ($popupBlockOn && !window.__phPopupKilled) {
-              window.__phPopupKilled = true;
+          if ($popupBlockOn && !window.__wlPopupKilled) {
+              window.__wlPopupKilled = true;
               window.open = function() {
-                  if (window.PHLiveBrowser && window.PHLiveBrowser.onAdBlockedByScript) {
-                      window.PHLiveBrowser.onAdBlockedByScript(1);
+                  if (window.WeLoadBrowser && window.WeLoadBrowser.onAdBlockedByScript) {
+                      window.WeLoadBrowser.onAdBlockedByScript(1);
                   }
                   return null;
               };
@@ -1148,29 +1073,24 @@ class BrowserTabManager(private val activityContext: Context) {
               document.addEventListener('click', function(e) {
                   var el = e.target;
                   if (!el) return;
-                  if (el.getAttribute && (el.getAttribute('data-ph-dl-badge') === '1' || el.id === '__phInPageDownloadBtn')) {
+                  if (el.getAttribute && (el.getAttribute('data-wl-dl-badge') === '1' || el.id === '__wlInPageDownloadBtn')) {
                       return;
                   }
                   var anchor = el.closest ? el.closest('a[href]') : null;
                   if (anchor) {
                       var href = anchor.getAttribute('href') || '';
                       var lowerHref = href.toLowerCase();
-                      if (lowerHref.indexOf('trafficjunky') !== -1 ||
-                          lowerHref.indexOf('exoclick') !== -1 ||
-                          lowerHref.indexOf('realsrv') !== -1 ||
-                          lowerHref.indexOf('juicyads') !== -1 ||
-                          lowerHref.indexOf('stripchat') !== -1 ||
-                          lowerHref.indexOf('livejasmin') !== -1 ||
-                          lowerHref.indexOf('jerkmate') !== -1 ||
-                          lowerHref.indexOf('chaturbate') !== -1 ||
-                          lowerHref.indexOf('bongacams') !== -1 ||
+                      if (lowerHref.indexOf('doubleclick') !== -1 ||
+                          lowerHref.indexOf('adsterra') !== -1 ||
+                          lowerHref.indexOf('propellerads') !== -1 ||
                           lowerHref.indexOf('clickadu') !== -1 ||
                           lowerHref.indexOf('popads') !== -1 ||
-                          lowerHref.indexOf('/out.php') !== -1) {
+                          lowerHref.indexOf('popcash') !== -1 ||
+                          lowerHref.indexOf('/popunder') !== -1) {
                           e.preventDefault();
                           e.stopPropagation();
-                          if (window.PHLiveBrowser && window.PHLiveBrowser.onAdBlockedByScript) {
-                              window.PHLiveBrowser.onAdBlockedByScript(1);
+                          if (window.WeLoadBrowser && window.WeLoadBrowser.onAdBlockedByScript) {
+                              window.WeLoadBrowser.onAdBlockedByScript(1);
                           }
                           return false;
                       }
@@ -1182,22 +1102,16 @@ class BrowserTabManager(private val activityContext: Context) {
           }
 
           if ($adBlockOn) {
-              if (!document.getElementById('__phAdBlockStyle')) {
+              if (!document.getElementById('__wlAdBlockStyle')) {
                   var st = document.createElement('style');
-                  st.id = '__phAdBlockStyle';
+                  st.id = '__wlAdBlockStyle';
                   st.textContent = `
-                      .ad-link, .adContainer, .tj-ads, .underplayerAd, .reklama,
-                      div[id^="tj_"], iframe[src*="trafficjunky"], iframe[src*="adtng"],
-                      iframe[src*="exoclick"], iframe[src*="realsrv"], iframe[src*="juicyads"],
-                      iframe[src*="tsyndicate"], iframe[src*="plugrush"], iframe[src*="adsterra"],
-                      .adsbytrafficjunky, .sniperModeEngaged, .premiumPromoBanner,
-                      #abAlert, .networkBar, .frontListingWrapper .ad, .adSpot,
-                      .preroll-wrapper, .mgp_adRoll, .mgp_PauseRoll, .playerFlvAd,
-                      a[href*="trafficjunky"], a[href*="adtng"], a[href*="jerkmate"],
-                      a[href*="stripchat"], a[href*="livejasmin"], a[href*="brazzers"],
-                      a[href*="chaturbate"], a[href*="bongacams"], a[href*="exoclick"],
+                      .ad-link, .adContainer, .underplayerAd, .reklama,
+                      iframe[src*="doubleclick"], iframe[src*="googlesyndication"],
+                      iframe[src*="tsyndicate"], iframe[src*="adsterra"], iframe[src*="propellerads"],
+                      #abAlert, .adSpot, .preroll-wrapper, .playerFlvAd,
                       div[class*="ad-container"], div[class*="adWrapper"], div[class*="ad_box"],
-                      .abovePlayerAd, .belowPlayerAd, .hd-clear-ad, .ad-bg, .exo-native-widget,
+                      .abovePlayerAd, .belowPlayerAd, .ad-bg,
                       .sponsor-banner, .bottom-ad, .top-ad, #ad-bottom, #ad-header {
                           display: none !important;
                           height: 0 !important;
@@ -1211,7 +1125,7 @@ class BrowserTabManager(private val activityContext: Context) {
               }
 
               var badNodes = document.querySelectorAll(
-                  'iframe[src*="trafficjunky"], iframe[src*="adtng"], iframe[src*="exoclick"], iframe[src*="realsrv"], iframe[src*="juicyads"], .adsbytrafficjunky, div[id^="tj_"]'
+                  'iframe[src*="doubleclick"], iframe[src*="googlesyndication"], iframe[src*="adsterra"], iframe[src*="propellerads"]'
               );
               for (var k = 0; k < badNodes.length; k++) {
                   try { badNodes[k].remove(); } catch (e) {}
@@ -1220,7 +1134,7 @@ class BrowserTabManager(private val activityContext: Context) {
               var allDivs = document.querySelectorAll('body > div, body > a, body > iframe');
               for (var dIdx = 0; dIdx < allDivs.length; dIdx++) {
                   var node = allDivs[dIdx];
-                  if (!node || node.id === '__phInPageDownloadBtn') continue;
+                  if (!node || node.id === '__wlInPageDownloadBtn') continue;
                   var cs = window.getComputedStyle(node);
                   if ((cs.position === 'fixed' || cs.position === 'absolute') &&
                       parseInt(cs.zIndex || '0', 10) > 900 &&
@@ -1229,8 +1143,8 @@ class BrowserTabManager(private val activityContext: Context) {
                       node.offsetHeight >= window.innerHeight * 0.6) {
                       try {
                           node.remove();
-                          if (window.PHLiveBrowser && window.PHLiveBrowser.onAdBlockedByScript) {
-                              window.PHLiveBrowser.onAdBlockedByScript(1);
+                          if (window.WeLoadBrowser && window.WeLoadBrowser.onAdBlockedByScript) {
+                              window.WeLoadBrowser.onAdBlockedByScript(1);
                           }
                       } catch (eOv) {}
                   }
@@ -1238,7 +1152,7 @@ class BrowserTabManager(private val activityContext: Context) {
           }
 
           if ($prerollSkipOn) {
-              var skipBtns = document.querySelectorAll('.mgp_skipAdButton, .skipAd, .prerollSkip, [class*="skipAd"], .video-ad-skip');
+              var skipBtns = document.querySelectorAll('.ytp-ad-skip-button, .skipAd, .prerollSkip, [class*="skipAd"], .video-ad-skip');
               for (var s = 0; s < skipBtns.length; s++) {
                   try { skipBtns[s].click(); } catch (e) {}
               }
@@ -1246,16 +1160,16 @@ class BrowserTabManager(private val activityContext: Context) {
 
           function injectVideoDownloadButtons() {
               var playerWrap = document.querySelector('#player, .playerWrapper, #videoShow, .video-wrapper, #mobilePlayer, #html5video, .player-container, #video-player-bg, #main_video_player, #movie');
-              if (playerWrap && !document.getElementById('__phInPageDownloadBtn')) {
+              if (playerWrap && !document.getElementById('__wlInPageDownloadBtn')) {
                   var bar = document.createElement('div');
-                  bar.id = '__phInPageDownloadBtn';
+                  bar.id = '__wlInPageDownloadBtn';
                   bar.style.cssText = 'margin: 8px 10px; padding: 11px 16px; background: linear-gradient(90deg, #6366F1, #8B5CF6); color: #FFF; font-weight: 800; font-size: 14px; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; box-shadow: 0 3px 10px rgba(99,102,241,0.45); z-index: 9999;';
                   bar.innerHTML = '<span>⬇ WeLoad Video (1080p / 720p / 480p)</span><span style="background:#0B0C14;color:#A5B4FC;padding:3px 8px;border-radius:6px;font-size:11px;">FETCH MP4</span>';
                   bar.onclick = function(e) {
                       e.preventDefault();
                       e.stopPropagation();
-                      if (window.PHLiveBrowser && window.PHLiveBrowser.onQuickDownloadClicked) {
-                          window.PHLiveBrowser.onQuickDownloadClicked(window.location.href);
+                      if (window.WeLoadBrowser && window.WeLoadBrowser.onQuickDownloadClicked) {
+                          window.WeLoadBrowser.onQuickDownloadClicked(window.location.href);
                       }
                   };
                   if (playerWrap.parentNode) {
@@ -1264,14 +1178,11 @@ class BrowserTabManager(private val activityContext: Context) {
               }
 
               var cardSelector = [
-                  'a[href*="view_video.php?viewkey="]',
-                  '.thumb-block .thumb a',
-                  '.mozaique .thumb-block a',
-                  'a.video-thumb__image-container',
-                  '.video-item a.thumb',
-                  '.mbimg a',
-                  'a.video_link',
-                  'a[href*="/video-"][href*="/"]'
+                  'a[href*="/watch?v="]',
+                  'a[href*="/shorts/"]',
+                  'a[href*="/reel/"]',
+                  'a[href*="/video/"]',
+                  'a.video_link'
               ].join(', ');
               var videoLinks = document.querySelectorAll(cardSelector);
               for (var i = 0; i < videoLinks.length; i++) {
@@ -1283,8 +1194,8 @@ class BrowserTabManager(private val activityContext: Context) {
                   if (linkEl.getAttribute('target') === '_blank') {
                       linkEl.removeAttribute('target');
                   }
-                  if (linkEl.getAttribute('data-ph-dl-injected') === '1') continue;
-                  linkEl.setAttribute('data-ph-dl-injected', '1');
+                  if (linkEl.getAttribute('data-wl-dl-injected') === '1') continue;
+                  linkEl.setAttribute('data-wl-dl-injected', '1');
                   var computedPos = window.getComputedStyle(linkEl).position;
                   if (computedPos === 'static' || !computedPos) {
                       linkEl.style.position = 'relative';
@@ -1292,15 +1203,15 @@ class BrowserTabManager(private val activityContext: Context) {
 
                   var dlBadge = document.createElement('div');
                   dlBadge.textContent = '⬇ Download';
-                  dlBadge.setAttribute('data-ph-dl-badge', '1');
+                  dlBadge.setAttribute('data-wl-dl-badge', '1');
                   dlBadge.setAttribute('data-href', href);
                   dlBadge.style.cssText = 'position: absolute; top: 6px; right: 6px; background: rgba(99, 102, 241, 0.95); color: #FFF; font-weight: 800; font-size: 11px; padding: 4px 8px; border-radius: 6px; z-index: 50; box-shadow: 0 2px 6px rgba(0,0,0,0.6); cursor: pointer;';
                   dlBadge.onclick = function(ev) {
                       ev.preventDefault();
                       ev.stopPropagation();
                       var targetHref = this.getAttribute('data-href');
-                      if (window.PHLiveBrowser && window.PHLiveBrowser.onQuickDownloadClicked) {
-                          window.PHLiveBrowser.onQuickDownloadClicked(targetHref);
+                      if (window.WeLoadBrowser && window.WeLoadBrowser.onQuickDownloadClicked) {
+                          window.WeLoadBrowser.onQuickDownloadClicked(targetHref);
                       }
                       return false;
                   };
@@ -1321,10 +1232,8 @@ class BrowserTabManager(private val activityContext: Context) {
               });
           }
 
-          async function detectLiveStreams() {
+          function detectLiveStreams() {
               try {
-                  var fvKey = Object.keys(window).find(function(k) { return k.indexOf('flashvars') === 0; });
-                  var fv = fvKey ? window[fvKey] : null;
                   var rawDefs = [];
                   var title = document.title || 'Video';
                   var thumb = '';
@@ -1337,60 +1246,29 @@ class BrowserTabManager(private val activityContext: Context) {
                   var ogDur = document.querySelector('meta[property="video:duration"]');
                   if (ogDur && ogDur.content) duration = Number(ogDur.content) || 0;
 
-                  if (fv && fv.mediaDefinitions) {
-                      title = fv.video_title || title;
-                      thumb = fv.image_url || thumb;
-                      duration = Number(fv.video_duration || duration) || 0;
-                      rawDefs = fv.mediaDefinitions;
-                  } else {
-                      var qiKey = Object.keys(window).find(function(k) { return k.indexOf('qualityItems_') === 0; });
-                      if (qiKey && Array.isArray(window[qiKey])) {
-                          rawDefs = window[qiKey].map(function(item) {
-                              return {
-                                  quality: String(item.text || item.quality || '720').replace(/[^0-9]/g, ''),
-                                  videoUrl: item.url || '',
-                                  format: (item.url && item.url.indexOf('.m3u8') !== -1) ? 'hls' : 'mp4'
-                              };
-                          });
-                      }
-                  }
-
-                  if (window.html5player) {
-                      var hp = window.html5player;
-                      if (hp.url_high) addLiveDef(rawDefs, '720', hp.url_high, 'mp4');
-                      if (hp.url_low) addLiveDef(rawDefs, '360', hp.url_low, 'mp4');
-                      if (hp.url_hls) addLiveDef(rawDefs, '1080', hp.url_hls, 'hls');
-                      if (hp.video_title) title = hp.video_title;
-                      if (hp.url_thumb) thumb = hp.url_thumb;
-                  }
-
-                  if (window.initials && window.initials.xplayerSettings && window.initials.xplayerSettings.sources) {
-                      var xSrc = window.initials.xplayerSettings.sources;
-                      if (xSrc.standard) {
-                          Object.keys(xSrc.standard).forEach(function(fmtKey) {
-                              var arr = xSrc.standard[fmtKey];
-                              if (Array.isArray(arr)) {
-                                  arr.forEach(function(s) {
-                                      addLiveDef(rawDefs, s.quality || s.label || '720', s.url || s.fallback, fmtKey);
+                  if (typeof window.jwplayer === 'function') {
+                      try {
+                          var jw = window.jwplayer();
+                          if (jw && typeof jw.getPlaylist === 'function') {
+                              var pl = jw.getPlaylist();
+                              if (Array.isArray(pl) && pl.length > 0 && Array.isArray(pl[0].sources)) {
+                                  pl[0].sources.forEach(function(s) {
+                                      addLiveDef(rawDefs, s.label || s.height || '720', s.file || s.src, s.type);
                                   });
                               }
-                          });
-                      }
-                      if (xSrc.hls && xSrc.hls.url) {
-                          addLiveDef(rawDefs, '1080', xSrc.hls.url, 'hls');
-                      }
+                          }
+                      } catch (eJw) {}
                   }
 
-                  if (window.stream_data) {
-                      var sd = window.stream_data;
-                      ['4k', '2160p', '1080p', '720p', '480p', '320p', '240p', 'm3u8', 'main'].forEach(function(k) {
-                          var val = sd[k];
-                          if (Array.isArray(val) && val.length > 0 && val[0]) {
-                              addLiveDef(rawDefs, k === '4k' ? '2160' : k, val[0], k === 'm3u8' ? 'hls' : 'mp4');
-                          } else if (typeof val === 'string' && val.indexOf('http') === 0) {
-                              addLiveDef(rawDefs, k === '4k' ? '2160' : k, val, k === 'm3u8' ? 'hls' : 'mp4');
+                  var ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+                  for (var l = 0; l < ldScripts.length; l++) {
+                      try {
+                          var ld = JSON.parse(ldScripts[l].textContent || '{}');
+                          if (ld && (ld.contentUrl || (ld.video && ld.video.contentUrl))) {
+                              var cUrl = ld.contentUrl || ld.video.contentUrl;
+                              addLiveDef(rawDefs, '720', cUrl, cUrl.indexOf('.m3u8') !== -1 ? 'hls' : 'mp4');
                           }
-                      });
+                      } catch (eLd) {}
                   }
 
                   var videoEls = document.querySelectorAll('video, video source');
@@ -1405,42 +1283,17 @@ class BrowserTabManager(private val activityContext: Context) {
 
                   if (!rawDefs || rawDefs.length === 0) return;
 
-                  var finalDefs = [];
-                  for (var i = 0; i < rawDefs.length; i++) {
-                      var d = rawDefs[i];
-                      if (!d || !d.videoUrl) continue;
-                      var u = String(d.videoUrl);
-                      var fmt = String(d.format || '').toLowerCase();
-                      if (u.indexOf('get_media') !== -1 || u.indexOf('/media/mp4') !== -1 || (fmt === 'mp4' && Array.isArray(d.quality))) {
-                          try {
-                              var resp = await fetch(u, { credentials: 'include' });
-                              if (resp.ok) {
-                                  var arr = await resp.json();
-                                  if (Array.isArray(arr)) {
-                                      for (var j = 0; j < arr.length; j++) {
-                                          if (arr[j] && arr[j].videoUrl) finalDefs.push(arr[j]);
-                                      }
-                                  }
-                              }
-                          } catch (e) {}
-                      } else {
-                          finalDefs.push(d);
-                      }
-                  }
-
-                  if (finalDefs.length === 0) finalDefs = rawDefs;
-
-                  var uploaderEl = document.querySelector('.usernameBadgesWrapper a, .usernameWrap a, a.bolded, .uploader-name');
+                  var uploaderEl = document.querySelector('[rel="author"], .author-name, .uploader-name');
                   var uploader = uploaderEl ? (uploaderEl.textContent || '').trim() : (window.location.hostname || 'WeLoad');
 
-                  if (window.PHLiveBrowser && window.PHLiveBrowser.onVideoDetected) {
-                      window.PHLiveBrowser.onVideoDetected(JSON.stringify({
+                  if (window.WeLoadBrowser && window.WeLoadBrowser.onVideoDetected) {
+                      window.WeLoadBrowser.onVideoDetected(JSON.stringify({
                           pageUrl: window.location.href,
                           title: title,
                           thumb: thumb,
                           duration: duration,
                           uploader: uploader,
-                          defs: finalDefs
+                          defs: rawDefs
                       }));
                   }
               } catch (err) {}
@@ -1467,17 +1320,9 @@ class BrowserTabManager(private val activityContext: Context) {
     ): ExtractedWebVideo? {
       return try {
         val obj = jsonParser.parseToJsonElement(jsonStr).jsonObject
-        val pageUrl = obj.str("pageUrl", "https://www.pornhub.com")
+        val pageUrl = obj.str("pageUrl", DEFAULT_HOME_URL)
         val siteName = WebViewExtractorEngine.inferSiteName(pageUrl)
-        val title = obj.str("title", "$siteName Video")
-          .replace(
-            Regex(
-              """\s*-\s*(Pornhub\.com|Pornhub|XVIDEOS\.COM|XNXX\.COM|xHamster|SpankBang|Eporner).*$""",
-              RegexOption.IGNORE_CASE,
-            ),
-            "",
-          )
-          .trim()
+        val title = obj.str("title", "$siteName Video").trim()
         val thumb = obj.str("thumb").replace("\\/", "/")
         val duration = (obj["duration"] as? JsonPrimitive)?.longOrNull
           ?: obj.str("duration").toDoubleOrNull()?.toLong()
@@ -1489,7 +1334,7 @@ class BrowserTabManager(private val activityContext: Context) {
         for (elem in defs) {
           val d = elem as? JsonObject ?: continue
           val videoUrl = d.str("videoUrl").replace("\\/", "/").trim()
-          if (!videoUrl.startsWith("http") || videoUrl.contains("get_media") || videoUrl.contains("/media/mp4")) continue
+          if (!videoUrl.startsWith("http")) continue
 
           val fmtStr = d.str("format").lowercase()
           val isHls = fmtStr == "hls" || videoUrl.contains(".m3u8")

@@ -404,7 +404,7 @@ private fun TaskCard(
         }
       }
 
-      // Expandable Show Links / Stream Details Panel (merged from PHDownloader)
+      // Expandable Show Links / Stream Details Panel
       AnimatedVisibility(visible = showLinksSection) {
         Column(
           verticalArrangement = Arrangement.spacedBy(6.dp),

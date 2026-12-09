@@ -18,8 +18,8 @@ namespace WeLoadWindows
                 TestUrlExtractionAndNormalization();
                 results.Add("PASS: TestUrlExtractionAndNormalization");
 
-                TestPlatformDetectionIncludingPornhubAndThreads();
-                results.Add("PASS: TestPlatformDetectionIncludingPornhubAndThreads");
+                TestPlatformDetectionAcrossSocialSites();
+                results.Add("PASS: TestPlatformDetectionAcrossSocialSites");
 
                 TestAtomicDoubleClickMediaConsumption();
                 results.Add("PASS: TestAtomicDoubleClickMediaConsumption");
@@ -30,8 +30,8 @@ namespace WeLoadWindows
                 TestFailedLinkSavingAndRenameFileOnDisk();
                 results.Add("PASS: TestFailedLinkSavingAndRenameFileOnDisk");
 
-                TestUniversalAnySiteAndAdultSitesExtraction();
-                results.Add("PASS: TestUniversalAnySiteAndAdultSitesExtraction");
+                TestUniversalHtml5JsonLdAndWebVideoExtraction();
+                results.Add("PASS: TestUniversalHtml5JsonLdAndWebVideoExtraction");
 
                 TestYouTubeMusicAndBestAudioExtraction();
                 results.Add("PASS: TestYouTubeMusicAndBestAudioExtraction");
@@ -77,12 +77,12 @@ namespace WeLoadWindows
         {
             using (var form = new MainForm())
             {
-                string extractedPh = form.ExtractSupportedUrlFromText(
-                    "Watch this video: https://www.pornhub.com/view_video.php?viewkey=ph654321).");
+                string extractedVimeo = form.ExtractSupportedUrlFromText(
+                    "Watch this video: https://vimeo.com/987654321).");
                 AssertEqual(
-                    "https://www.pornhub.com/view_video.php?viewkey=ph654321",
-                    extractedPh,
-                    "Pornhub URL should be extracted cleanly without trailing punctuation");
+                    "https://vimeo.com/987654321",
+                    extractedVimeo,
+                    "Vimeo URL should be extracted cleanly without trailing punctuation");
 
                 string normalizedYt = form.NormalizeMediaUrl(
                     "https://www.youtube.com/watch?v=0swQYKi98sU&list=RD0swQYKi98sU&start_radio=1");
@@ -103,9 +103,9 @@ namespace WeLoadWindows
                     form.ExtractSupportedUrlFromText("HTTPS://www.youtube.com/watch?v=dQw4w9WgXcQ"),
                     "Case-insensitive HTTPS:// extraction");
                 AssertEqual(
-                    "https://www.pornhub.com/view_video.php?viewkey=6aeca4909ef3b",
-                    form.ExtractSupportedUrlFromText("www.pornhub.com/view_video.php?viewkey=6aeca4909ef3b"),
-                    "Bare domain pornhub URL extraction");
+                    "https://www.dailymotion.com/video/x8abcde",
+                    form.ExtractSupportedUrlFromText("www.dailymotion.com/video/x8abcde"),
+                    "Bare domain Dailymotion URL extraction");
                 AssertEqual(
                     "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
                     form.NormalizeMediaUrl("www.youtube.com/watch?v=dQw4w9WgXcQ"),
@@ -113,18 +113,18 @@ namespace WeLoadWindows
             }
         }
 
-        private static void TestPlatformDetectionIncludingPornhubAndThreads()
+        private static void TestPlatformDetectionAcrossSocialSites()
         {
             using (var form = new MainForm())
             {
-                AssertEqual(SocialPlatform.Pornhub, form.DetectPlatform("https://www.pornhub.com/view_video.php?viewkey=64a1b2c3"), "Pornhub detection");
-                AssertEqual(SocialPlatform.Pornhub, form.DetectPlatform("https://www.pornhubpremium.com/view_video.php?viewkey=123"), "PornhubPremium detection");
                 AssertEqual(SocialPlatform.Threads, form.DetectPlatform("https://www.threads.net/@user/post/C9xyz"), "Threads.net detection");
                 AssertEqual(SocialPlatform.Threads, form.DetectPlatform("https://www.threads.com/@user/post/C9xyz"), "Threads.com detection");
                 AssertEqual(SocialPlatform.LinkedIn, form.DetectPlatform("https://www.linkedin.com/posts/activity-123"), "LinkedIn detection");
                 AssertEqual(SocialPlatform.TwitterX, form.DetectPlatform("https://x.com/user/status/123456"), "X.com detection");
                 AssertEqual(SocialPlatform.Facebook, form.DetectPlatform("https://fb.watch/abc123/"), "Facebook detection");
+                AssertEqual(SocialPlatform.Instagram, form.DetectPlatform("https://www.instagram.com/reel/C8abc123/"), "Instagram detection");
                 AssertEqual(SocialPlatform.YouTube, form.DetectPlatform("https://youtu.be/0swQYKi98sU"), "YouTube detection");
+                AssertEqual(SocialPlatform.TikTokOrOther, form.DetectPlatform("https://vimeo.com/987654321"), "Vimeo / Web video detection");
             }
         }
 
@@ -154,9 +154,9 @@ namespace WeLoadWindows
         {
             var job = new DownloadJob
             {
-                Url = "https://www.pornhub.com/view_video.php?viewkey=ph12345",
+                Url = "https://vimeo.com/123456789",
                 Title = "Pause Resume QA Job",
-                Platform = SocialPlatform.Pornhub,
+                Platform = SocialPlatform.TikTokOrOther,
                 Progress = 42.5f
             };
 
@@ -221,58 +221,21 @@ namespace WeLoadWindows
             }
         }
 
-        private static void TestUniversalAnySiteAndAdultSitesExtraction()
+        private static void TestUniversalHtml5JsonLdAndWebVideoExtraction()
         {
-            using (var form = new MainForm())
-            {
-                AssertEqual(SocialPlatform.Pornhub, form.DetectPlatform("https://www.xvideos.com/video12345/sample"), "XVideos adult platform detection");
-                AssertEqual(SocialPlatform.Pornhub, form.DetectPlatform("https://xvideos53.com/video.abc/sample"), "XVideos mirror detection");
-                AssertEqual(SocialPlatform.Pornhub, form.DetectPlatform("https://www.xnxx.com/video-abc/sample"), "XNXX adult platform detection");
-                AssertEqual(SocialPlatform.Pornhub, form.DetectPlatform("https://xhamster19.com/videos/sample-123"), "xHamster mirror detection");
-                AssertEqual(SocialPlatform.Pornhub, form.DetectPlatform("https://spankbang.com/abc/video/sample"), "SpankBang adult platform detection");
-                AssertEqual(SocialPlatform.Pornhub, form.DetectPlatform("https://www.eporner.com/video-Abc123/sample/"), "Eporner detection");
-                AssertEqual(SocialPlatform.Pornhub, form.DetectPlatform("https://www.porntrex.com/video/123/sample"), "Porntrex detection");
-                AssertEqual(SocialPlatform.Pornhub, form.DetectPlatform("https://missav.ws/en/abc-123"), "MissAV detection");
+            string ldHtml = "<script type=\"application/ld+json\">{\"@type\":\"VideoObject\",\"name\":\"Documentary 1080p Sample\",\"duration\":\"PT5M10S\",\"contentUrl\":\"https://cdn.media.example.org/1080p.mp4\"}</script>";
+            var ldMeta = MainForm.ParseUniversalWebHtml("https://media.example.org/video/1", "https://media.example.org/video/1", SocialPlatform.TikTokOrOther, ldHtml);
+            AssertTrue(ldMeta != null, "JSON-LD VideoObject page must parse");
+            AssertEqual("Documentary 1080p Sample", ldMeta.Title, "JSON-LD title");
+            AssertEqual(310L, ldMeta.DurationSec, "JSON-LD ISO-8601 duration");
+            AssertEqual("https://cdn.media.example.org/1080p.mp4", ldMeta.Url, "JSON-LD contentUrl");
 
-                string xvHtml = "<script>html5player.setVideoTitle('Sample XVideos HD'); html5player.setVideoUrlHigh('https://cdn.xvideos.com/720p.mp4'); html5player.setVideoUrlLow('https://cdn.xvideos.com/360p.mp4');</script>";
-                var xvMeta = MainForm.ParseUniversalWebHtml("https://www.xvideos.com/video12345/sample", "https://www.xvideos.com/video12345/sample", SocialPlatform.Pornhub, xvHtml);
-                AssertTrue(xvMeta != null, "XVideos HTML must parse to MediaMetadata");
-                AssertEqual("Sample XVideos HD", xvMeta.Title, "XVideos title");
-                AssertEqual("https://cdn.xvideos.com/720p.mp4", xvMeta.Url, "XVideos stream URL");
-
-                // Eporner 4K XHR + base36 hash
-                string epHtml = "<meta property=\"og:title\" content=\"Eporner 4K Clip\" /><script>EP.video.player.vid = 'Vid999'; EP.video.player.hash = '0123456789abcdef0123456789abcdef';</script>";
-                string epXhr = "{\"sources\":{\"mp4\":{\"2160p (4K)\":{\"src\":\"https://s1.eporner.com/2160p.mp4\"},\"720p HD\":{\"src\":\"https://s1.eporner.com/720p.mp4\"}}}}";
-                var epMeta = MainForm.ParseUniversalWebHtml("https://www.eporner.com/video-Vid999/clip/", "https://www.eporner.com/video-Vid999/clip/", SocialPlatform.Pornhub, epHtml, u => epXhr);
-                AssertTrue(epMeta != null, "Eporner HTML must parse");
-                AssertEqual("https://s1.eporner.com/2160p.mp4", epMeta.Url, "Eporner 4K URL");
-                AssertEqual("https://s1.eporner.com/720p.mp4", epMeta.StreamByHeight[720], "Eporner 720p StreamByHeight");
-
-                // RedTube nested mediaDefinitions + KVS function/0/ + JSON-LD VideoObject
-                string rtHtml = "<meta property=\"og:title\" content=\"RedTube Clip\" /><script>window.page_params = {\"mediaDefinitions\":[{\"format\":\"mp4\",\"videoUrl\":\"https://www.redtube.com/media/mp4?s=1\",\"quality\":[240,480,720,1080]}]};</script>";
-                string rtSub = "[{\"height\":1080,\"videoUrl\":\"https://cdn.redtube.com/1080p.mp4\"},{\"height\":480,\"videoUrl\":\"https://cdn.redtube.com/480p.mp4\"}]";
-                var rtMeta = MainForm.ParseUniversalWebHtml("https://www.redtube.com/99999", "https://www.redtube.com/99999", SocialPlatform.Pornhub, rtHtml, u => rtSub);
-                AssertEqual("https://cdn.redtube.com/1080p.mp4", rtMeta.Url, "RedTube nested mediaDefinitions 1080p");
-
-                // Pornhub 2026 HLS-only logged-out mode (mp4 returns [], hls has array quality [240,480,720,1080])
-                string phHlsHtml = "<meta property=\"og:title\" content=\"PH HLS 2026\" /><script>var flashvars_1 = {\"mediaDefinitions\":[{\"format\":\"mp4\",\"videoUrl\":\"https://nl.pornhub.com/media/mp4?s=1\",\"quality\":[]},{\"format\":\"hls\",\"videoUrl\":\"https://ev-h.phncdn.com/hls/master.m3u8\",\"quality\":[240,480,720,1080]}]};</script>";
-                string phMaster = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080\n1080p.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=854x480\n480p.m3u8";
-                var phHlsMeta = MainForm.ParseUniversalWebHtml("https://nl.pornhub.com/view_video.php?viewkey=ph99", "https://nl.pornhub.com/view_video.php?viewkey=ph99", SocialPlatform.Pornhub, phHlsHtml, u => u.Contains("/media/mp4") ? "[]" : phMaster);
-                AssertEqual("https://ev-h.phncdn.com/hls/1080p.m3u8", phHlsMeta.Url, "Pornhub HLS-only 1080p variant");
-                AssertEqual("https://ev-h.phncdn.com/hls/480p.m3u8", phHlsMeta.StreamByHeight[480], "Pornhub HLS-only 480p variant");
-
-                string kvsHtml = "<script type=\"application/ld+json\">{\"@type\":\"VideoObject\",\"name\":\"KVS 1080p Sample\",\"duration\":\"PT5M10S\"}</script><script>var flashvars = { video_alt_url2: 'function/0/https://cdn.porntrex.com/1080p.mp4/', video_alt_url2_text: '1080p' };</script>";
-                var kvsMeta = MainForm.ParseUniversalWebHtml("https://www.porntrex.com/video/1/s", "https://www.porntrex.com/video/1/s", SocialPlatform.Pornhub, kvsHtml);
-                AssertEqual("KVS 1080p Sample", kvsMeta.Title, "KVS JSON-LD title");
-                AssertEqual(310L, kvsMeta.DurationSec, "KVS ISO-8601 duration");
-                AssertEqual("https://cdn.porntrex.com/1080p.mp4/", kvsMeta.Url, "KVS stripped function/0/ URL");
-
-                string webHtml = "<html><head><title>Custom Web Video Page</title></head><body><video><source src=\"/videos/sample_1080p.mp4\" res=\"1080\" /></video></body></html>";
-                var webMeta = MainForm.ParseUniversalWebHtml("https://media.example.org/watch/clip1", "https://media.example.org/watch/clip1", SocialPlatform.TikTokOrOther, webHtml);
-                AssertTrue(webMeta != null, "Generic HTML5 video page must parse to MediaMetadata");
-                AssertEqual("Custom Web Video Page", webMeta.Title, "Generic web page title");
-                AssertEqual("https://media.example.org/videos/sample_1080p.mp4", webMeta.Url, "Generic web relative stream URL resolution");
-            }
+            string webHtml = "<html><head><title>Custom Web Video Page</title></head><body><video><source src=\"/videos/sample_1080p.mp4\" res=\"1080\" /><source src=\"/videos/sample_480p.mp4\" res=\"480\" /></video></body></html>";
+            var webMeta = MainForm.ParseUniversalWebHtml("https://media.example.org/watch/clip1", "https://media.example.org/watch/clip1", SocialPlatform.TikTokOrOther, webHtml);
+            AssertTrue(webMeta != null, "Generic HTML5 video page must parse to MediaMetadata");
+            AssertEqual("Custom Web Video Page", webMeta.Title, "Generic web page title");
+            AssertEqual("https://media.example.org/videos/sample_1080p.mp4", webMeta.Url, "Generic web relative stream URL resolution");
+            AssertEqual("https://media.example.org/videos/sample_480p.mp4", webMeta.StreamByHeight[480], "Generic web 480p stream resolution");
         }
 
         private static void TestYouTubeMusicAndBestAudioExtraction()
@@ -389,17 +352,17 @@ namespace WeLoadWindows
                     int added = form.EnqueueBatchFromText(batchInput, false);
                     AssertEqual(2, added, "EnqueueBatchFromText must queue 2 unique links");
 
-                    // 3. Verify DuckDuckGo Search URL builder & Headless Chromium Locator
+                    // 2. Verify DuckDuckGo Search URL builder (SafeSearch default)
                     AssertEqual(
-                        "https://duckduckgo.com/?kp=-2",
+                        "https://duckduckgo.com/",
                         MainForm.BuildDuckDuckGoSearchUrl(""),
-                        "Empty DuckDuckGo query opens DDG home with kp=-2");
+                        "Empty DuckDuckGo query opens clean DDG home");
                     AssertEqual(
-                        "https://duckduckgo.com/?q=4k%20nature%20video&kp=-2",
+                        "https://duckduckgo.com/?q=4k%20nature%20video",
                         MainForm.BuildDuckDuckGoSearchUrl("4k nature video"),
-                        "Keyword query encodes to DuckDuckGo search URL");
+                        "Keyword query encodes to clean DuckDuckGo search URL");
 
-                    // 2. Verify WeLoad Uninstaller script cleans WeLoad.exe, WeLoad.lnk, Start Menu WeLoad, and Registry Uninstall\\WeLoad
+                    // 3. Verify WeLoad Uninstaller script cleans WeLoad.exe, WeLoad.lnk, Start Menu WeLoad, and Registry Uninstall\\WeLoad
                     string uninstallBat = InstallerEngine.GenerateUninstallBatContent(@"C:\Users\Test\AppData\Local\Programs\WeLoad");
                     AssertTrue(uninstallBat.Contains("taskkill /F /IM WeLoad.exe"), "Uninstall.bat must kill WeLoad.exe");
                     AssertTrue(uninstallBat.Contains("Desktop\\WeLoad.lnk"), "Uninstall.bat must remove Desktop WeLoad.lnk");

@@ -12,7 +12,6 @@ import com.weload.app.engine.VideoStreamVariant
 import com.weload.app.engine.WebViewExtractorEngine
 import com.weload.app.ui.S
 import com.weload.app.ui.extractAllUrls
-import com.weload.app.ui.extractUrl
 import com.weload.app.ui.isAudioCentricUrl
 import com.weload.app.ui.isSupportedSocialUrl
 import java.io.File
@@ -98,7 +97,7 @@ class QaReliabilityTest {
       SocialMediaEngine.downloadFileWithProgress(
         processId = "test-3g-206",
         streamUrl = "https://cdn.example.com/video.mp4",
-        refererUrl = "https://www.pornhub.com/view_video.php?viewkey=66293eedd8944",
+        refererUrl = "https://vimeo.com/123456789",
         dest = tmpFile,
         onProgress = { _, _, _ -> },
         clientOverride = client,
@@ -144,40 +143,6 @@ class QaReliabilityTest {
   }
 
   @Test
-  fun testPornhubFlashvarsAndGetMediaQualityExtraction() {
-    val sampleHtml = """
-      <html><head><meta property="og:title" content="Sample Title - Pornhub.com" /></head>
-      <body>
-      <script>
-      var flashvars_451531011 = {"video_title":"Sample PH Video &amp; Clip","image_url":"https:\/\/ei.phncdn.com\/thumb.jpg","video_duration":"224","mediaDefinitions":[{"defaultQuality":false,"format":"hls","videoUrl":"https:\/\/hv-h.phncdn.com\/hls\/1080P.m3u8","quality":1080},{"defaultQuality":true,"format":"mp4","videoUrl":"https:\/\/www.pornhub.com\/media\/mp4?s=abc","quality":[240,480,720,1080]}]};
-      </script>
-      </body></html>
-    """.trimIndent()
-
-    val sampleMediaJson = """
-      [
-        {"height":240,"format":"mp4","videoUrl":"https:\/\/ev.phncdn.com\/240p.mp4","quality":"240"},
-        {"height":480,"format":"mp4","videoUrl":"https:\/\/ev.phncdn.com\/480p.mp4","quality":"480"},
-        {"height":720,"format":"mp4","videoUrl":"https:\/\/ev.phncdn.com\/720p.mp4","quality":"720"},
-        {"height":1080,"format":"mp4","videoUrl":"https:\/\/ev.phncdn.com\/1080p.mp4","quality":"1080"}
-      ]
-    """.trimIndent()
-
-    val extracted = SocialMediaEngine.parsePornhubHtml(
-      pageUrl = "https://www.pornhub.com/view_video.php?viewkey=66293eedd8944",
-      html = sampleHtml,
-      fetchMediaJson = { sampleMediaJson },
-    )
-
-    assertEquals("Sample PH Video & Clip", extracted.title)
-    assertEquals(224L, extracted.durationSec)
-    assertEquals("https://ev.phncdn.com/1080p.mp4", SocialMediaEngine.selectVideoUrlForHeight(extracted, 1080))
-    assertEquals("https://ev.phncdn.com/720p.mp4", SocialMediaEngine.selectVideoUrlForHeight(extracted, 720))
-    assertEquals("https://ev.phncdn.com/480p.mp4", SocialMediaEngine.selectVideoUrlForHeight(extracted, 480))
-    assertEquals("https://ev.phncdn.com/240p.mp4", SocialMediaEngine.selectVideoUrlForHeight(extracted, 240))
-  }
-
-  @Test
   fun testYouTubeUrlNormalizationAndWeLoadTranslations() {
     assertEquals(
       "https://www.youtube.com/watch?v=0swQYKi98sU",
@@ -188,10 +153,13 @@ class QaReliabilityTest {
       NewPipeEngine.normalizeUrl("https://www.youtube.com/watch?v=0swQYKi98sU&list=PL1234567890"),
     )
 
-    assertTrue(isSupportedSocialUrl("https://www.pornhub.com/view_video.php?viewkey=66293eedd8944"))
+    assertTrue(isSupportedSocialUrl("https://www.facebook.com/reel/1234567890"))
+    assertTrue(isSupportedSocialUrl("https://www.instagram.com/reel/C12345678/"))
     assertTrue(isSupportedSocialUrl("https://www.threads.net/@user/post/C12345"))
     assertTrue(isSupportedSocialUrl("https://www.linkedin.com/posts/activity-12345"))
     assertTrue(isSupportedSocialUrl("https://x.com/user/status/123456789"))
+    assertTrue(isSupportedSocialUrl("https://vimeo.com/987654321"))
+    assertTrue(isSupportedSocialUrl("https://www.dailymotion.com/video/x8abcde"))
     assertFalse(isSupportedSocialUrl("https://example.com/not-a-video-host"))
 
     // Verify WeLoad branding & complete EN + BN translations
@@ -221,41 +189,7 @@ class QaReliabilityTest {
   }
 
   @Test
-  fun testUniversalAnySiteFacebookReelsAndAdultSitesExtraction() {
-    val xvHtml = """
-      <script>
-        html5player.setVideoTitle('Sample XVideos HD Clip');
-        html5player.setVideoUrlLow('https://cdn.xvideos.com/low_360p.mp4');
-        html5player.setVideoUrlHigh('https://cdn.xvideos.com/high_720p.mp4');
-        html5player.setVideoHLS('https://cdn.xvideos.com/hls/master.m3u8');
-        html5player.setThumbUrl169('https://cdn.xvideos.com/thumb169.jpg');
-      </script>
-    """.trimIndent()
-    val xvMasterM3u8 = """
-      #EXTM3U
-      #EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080
-      hls-1080p.m3u8
-      #EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=854x480
-      hls-480p.m3u8
-    """.trimIndent()
-    val xvExtracted = SocialMediaEngine.parseXvideosOrXnxxHtml(
-      pageUrl = "https://www.xvideos.com/video12345/sample_clip",
-      html = xvHtml,
-      fetchHlsMaster = { xvMasterM3u8 },
-    )
-    assertEquals("Sample XVideos HD Clip", xvExtracted.title)
-    assertEquals("https://cdn.xvideos.com/hls/hls-1080p.m3u8", SocialMediaEngine.selectVideoUrlForHeight(xvExtracted, 1080))
-    assertEquals("https://cdn.xvideos.com/high_720p.mp4", SocialMediaEngine.selectVideoUrlForHeight(xvExtracted, 720))
-
-    val xhHtml = """
-      <meta property="og:title" content="Sample xHamster Video" />
-      <script>
-        window.initials = {"sources":{"mp4":{"1080p":"https:\/\/cdn.xhamster.com\/1080p.mp4","480p":"https:\/\/cdn.xhamster.com\/480p.mp4"}}};
-      </script>
-    """.trimIndent()
-    val xhExtracted = SocialMediaEngine.parseXHamsterHtml("https://xhamster.com/videos/sample-123", xhHtml)
-    assertEquals("https://cdn.xhamster.com/1080p.mp4", SocialMediaEngine.selectVideoUrlForHeight(xhExtracted, 1080))
-
+  fun testUniversalHtml5JsonLdAndHlsMasterExtraction() {
     // Numeric & hex Unicode HTML entity decoding
     assertEquals("বাংলা গান 🎵", SocialMediaEngine.decodeHtmlEntities("&#2476;&#2494;&#2434;&#2482;&#2494; &#2455;&#2494;&#2472; &#x1F3B5;"))
 
@@ -277,6 +211,25 @@ class QaReliabilityTest {
     )
     assertEquals("Custom News & Media Portal", genericExtracted.title)
     assertEquals("https://portal.example.org/media/clip_1080p.mp4", SocialMediaEngine.selectVideoUrlForHeight(genericExtracted, 1080))
+    assertEquals("https://portal.example.org/media/clip_480p.mp4", SocialMediaEngine.selectVideoUrlForHeight(genericExtracted, 480))
+
+    val jsonLdHtml = """
+      <html>
+        <head>
+          <script type="application/ld+json">
+            {"@type":"VideoObject","name":"Documentary 1080p","thumbnailUrl":"https://cdn.media.example.org/thumb.jpg","duration":"PT12M34S","contentUrl":"https://cdn.media.example.org/streams/doc_1080p.mp4"}
+          </script>
+        </head>
+      </html>
+    """.trimIndent()
+    val ldExtracted = SocialMediaEngine.parseUniversalWebHtml(
+      pageUrl = "https://media.example.org/watch/doc-123",
+      html = jsonLdHtml,
+      defaultPlatform = "MediaPortal",
+    )
+    assertEquals("Documentary 1080p", ldExtracted.title)
+    assertEquals(754L, ldExtracted.durationSec)
+    assertEquals("https://cdn.media.example.org/streams/doc_1080p.mp4", SocialMediaEngine.selectVideoUrlForHeight(ldExtracted, 1080))
   }
 
   @Test
@@ -434,133 +387,7 @@ class QaReliabilityTest {
   }
 
   @Test
-  fun testAllAdultSitesKvsJsonLdAndEncryptedFmp4Hls() {
-    // 1. RedTube / YouPorn nested mediaDefinitions with inner quality array [240,480,720,1080]
-    val rtHtml = """
-      <html><head><meta property="og:title" content="RedTube Sample Video - RedTube.com" /></head>
-      <body><script>
-        window.page_params = {"playervars":{"mediaDefinitions":[{"defaultQuality":true,"format":"mp4","videoUrl":"https:\/\/www.redtube.com\/media\/mp4?s=xyz","quality":[240,480,720,1080]},{"format":"hls","videoUrl":"https:\/\/hls.redtube.com\/master.m3u8","quality":1080}]}};
-      </script></body></html>
-    """.trimIndent()
-    val rtMediaJson = """
-      [
-        {"height":480,"format":"mp4","videoUrl":"https:\/\/cdn.redtube.com\/480p.mp4","quality":"480"},
-        {"height":1080,"format":"mp4","videoUrl":"https:\/\/cdn.redtube.com\/1080p.mp4","quality":"1080"}
-      ]
-    """.trimIndent()
-    val rtExtracted = SocialMediaEngine.parsePornhubHtml(
-      pageUrl = "https://www.redtube.com/1234567",
-      html = rtHtml,
-      fetchMediaJson = { rtMediaJson },
-    )
-    assertEquals("RedTube Sample Video", rtExtracted.title)
-    assertEquals("https://cdn.redtube.com/1080p.mp4", SocialMediaEngine.selectVideoUrlForHeight(rtExtracted, 1080))
-    assertEquals("https://cdn.redtube.com/480p.mp4", SocialMediaEngine.selectVideoUrlForHeight(rtExtracted, 480))
-
-    // 1b. Pornhub / YouPorn 2026 logged-out HLS-only mode (mp4 endpoint returns [], flashvars has inner "};", quality is array)
-    val phHlsOnlyHtml = """
-      <script>
-      var flashvars_999 = {"embedCode":"<iframe src=\"https://www.pornhub.com/embed/123\" onload=\"if(a){b=1;};\"></iframe>","video_title":"PH 2026 HLS Only","mediaDefinitions":[{"format":"mp4","videoUrl":"https://nl.pornhub.com/media/mp4?s=empty","quality":[]},{"format":"hls","videoUrl":"https://ev-h.phncdn.com/hls/master.m3u8?validfrom=1","quality":[240,480,720,1080]}]};
-      </script>
-    """.trimIndent()
-    val phMasterM3u8 = """
-      #EXTM3U
-      #EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1920x1080
-      1080P_4000K.m3u8
-      #EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=854x480
-      480P_1500K.m3u8
-    """.trimIndent()
-    val phHlsExtracted = SocialMediaEngine.parsePornhubHtml(
-      pageUrl = "https://nl.pornhub.com/view_video.php?viewkey=ph999",
-      html = phHlsOnlyHtml,
-      fetchMediaJson = { u -> if ("/media/mp4" in u) "[]" else phMasterM3u8 },
-    )
-    assertEquals("PH 2026 HLS Only", phHlsExtracted.title)
-    assertEquals("https://ev-h.phncdn.com/hls/1080P_4000K.m3u8", SocialMediaEngine.selectVideoUrlForHeight(phHlsExtracted, 1080))
-    assertEquals("https://ev-h.phncdn.com/hls/480P_1500K.m3u8", SocialMediaEngine.selectVideoUrlForHeight(phHlsExtracted, 480))
-
-    // 2. Eporner base-36 hash + 4K/1080p/480p XHR JSON
-    val epHash = "0123456789abcdef0123456789abcdef"
-    val epB36 = SocialMediaEngine.epornerHashToBase36(epHash)
-    assertNotNull(epB36)
-    val epHtml = """
-      <meta property="og:title" content="Eporner 4K UHD Sample - EPORNER" />
-      <script>EP.video.player.vid = 'AbCdEf123'; EP.video.player.hash = '$epHash';</script>
-    """.trimIndent()
-    val epXhrJson = """
-      {"sources":{"mp4":{"2160p (4K)":{"src":"https://s1.eporner.com/2160p.mp4"},"1080p HD":{"src":"https://s1.eporner.com/1080p.mp4"},"480p":{"src":"https://s1.eporner.com/480p.mp4"}}}}
-    """.trimIndent()
-    val epExtracted = SocialMediaEngine.parseEpornerHtml(
-      pageUrl = "https://www.eporner.com/video-AbCdEf123/sample/",
-      html = epHtml,
-      fetchXhrJson = { vid, b36 ->
-        assertEquals("AbCdEf123", vid)
-        assertEquals(epB36, b36)
-        epXhrJson
-      },
-    )
-    assertEquals("Eporner 4K UHD Sample", epExtracted.title)
-    assertEquals("https://s1.eporner.com/2160p.mp4", SocialMediaEngine.selectVideoUrlForHeight(epExtracted, 2160))
-    assertEquals("https://s1.eporner.com/1080p.mp4", SocialMediaEngine.selectVideoUrlForHeight(epExtracted, 1080))
-
-    // 3. xHamster modern HLS master playlist extraction
-    val xhHlsHtml = """
-      <meta property="og:title" content="xHamster HLS Clip" />
-      <script>window.initials = {"xplayerSettings":{"sources":{"hls":{"h264":{"url":"https:\/\/cdn.xhamster.desi\/hls\/master.m3u8"}}}}};</script>
-    """.trimIndent()
-    val xhMasterM3u8 = """
-      #EXTM3U
-      #EXT-X-STREAM-INF:BANDWIDTH=5200000,RESOLUTION=1920x1080
-      1080p.h264.mp4.m3u8
-      #EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=854x480
-      480p.h264.mp4.m3u8
-    """.trimIndent()
-    val xhHls = SocialMediaEngine.parseXHamsterHtml("https://xhamster42.com/videos/hls-clip-99", xhHlsHtml) { xhMasterM3u8 }
-    assertEquals("https://cdn.xhamster.desi/hls/1080p.h264.mp4.m3u8", SocialMediaEngine.selectVideoUrlForHeight(xhHls, 1080))
-    assertEquals("https://cdn.xhamster.desi/hls/480p.h264.mp4.m3u8", SocialMediaEngine.selectVideoUrlForHeight(xhHls, 480))
-
-    // 4. Beeg & Motherless
-    val beegExtracted = SocialMediaEngine.parseBeegHtml(
-      pageUrl = "https://beeg.com/-12345678",
-      html = """<script>var fc = {"sf_name":"Beeg HD Sample","fl_cdn_1080":"media/1080.mp4","fl_cdn_480":"media/480.mp4"};</script>""",
-    )
-    assertEquals("Beeg HD Sample", beegExtracted.title)
-    assertEquals("https://video.beeg.com/media/1080.mp4", SocialMediaEngine.selectVideoUrlForHeight(beegExtracted, 1080))
-
-    val mlExtracted = SocialMediaEngine.parseMotherlessHtml(
-      pageUrl = "https://motherless.com/ABC1234",
-      html = """<title>Motherless Clip</title><script>__fileurl = 'https://cdn5-videos.motherlessmedia.com/videos/ABC1234.mp4';</script>""",
-    )
-    assertEquals("https://cdn5-videos.motherlessmedia.com/videos/ABC1234.mp4", mlExtracted.hdVideoUrl)
-
-    // 5. KVS function/0/ + JSON-LD VideoObject + protocol-relative iframe (HQPorner/mydaddy style)
-    val kvsHtml = """
-      <script type="application/ld+json">
-        {"@type":"VideoObject","name":"KVS Tube 1080p","thumbnailUrl":"https://cdn.porntrex.com/thumb.jpg","duration":"PT12M34S"}
-      </script>
-      <script>
-        var flashvars = {
-          video_url: 'function/0/https://cdn.porntrex.com/get_file/480p.mp4/',
-          video_url_text: '480p',
-          video_alt_url2: 'function/0/https://cdn.porntrex.com/get_file/1080p.mp4/',
-          video_alt_url2_text: '1080p HD'
-        };
-      </script>
-    """.trimIndent()
-    val kvsExtracted = SocialMediaEngine.parseUniversalWebHtml("https://www.porntrex.com/video/123/sample", kvsHtml, "Porntrex")
-    assertEquals("KVS Tube 1080p", kvsExtracted.title)
-    assertEquals(754L, kvsExtracted.durationSec)
-    assertEquals("https://cdn.porntrex.com/get_file/1080p.mp4/", SocialMediaEngine.selectVideoUrlForHeight(kvsExtracted, 1080))
-    assertEquals("https://cdn.porntrex.com/get_file/480p.mp4/", SocialMediaEngine.selectVideoUrlForHeight(kvsExtracted, 480))
-
-    // 6. Supported URL mirror checks
-    assertTrue(isSupportedSocialUrl("https://xvideos53.com/video.abc/clip"))
-    assertTrue(isSupportedSocialUrl("https://xhamster19.com/videos/clip-1"))
-    assertTrue(isSupportedSocialUrl("https://www.eporner.com/video-xyz/clip/"))
-    assertTrue(isSupportedSocialUrl("https://www.hqporner.com/hdporn/123-clip.html"))
-    assertTrue(isSupportedSocialUrl("https://missav.ws/en/abc-123"))
-
-    // 7. Fragmented MP4 (#EXT-X-MAP) + RFC 8216 AES-128 HLS download verification
+  fun testEncryptedFmp4HlsDownload() {
     val initHeader = "FTYP_MOOV_INIT_HEADER_".toByteArray()
     val plainSeg0 = "DECRYPTED_FMP4_SEGMENT_ZERO_PAYLOAD".toByteArray()
     val aesKey = ByteArray(16) { (it + 1).toByte() }
@@ -620,7 +447,7 @@ class QaReliabilityTest {
   }
 
   @Test
-  fun testMergedWebViewExtractorBrowserAdBlockerAndVariantQueue() {
+  fun testWebViewExtractorBrowserAdBlockerAndVariantQueue() {
     // 1. Master HLS .m3u8 variant expansion & height inference
     val masterM3u8 = """
       #EXTM3U
@@ -635,38 +462,39 @@ class QaReliabilityTest {
     """.trimIndent()
     val variants = WebViewExtractorEngine.parseMasterM3u8Variants(
       masterM3u8,
-      "https://ev-h.phncdn.com/hls/videos/202612/master.m3u8?validfrom=123",
+      "https://cdn.vimeocdn.com/hls/videos/202612/master.m3u8?token=123",
     )
     assertEquals(4, variants.size)
     assertEquals(1080, variants[0].height)
     assertEquals("HLS Stream", variants[0].badgeText)
     assertEquals("Full HD", variants[0].qualityDescription)
-    assertTrue(variants[0].videoUrl.startsWith("https://ev-h.phncdn.com/hls/videos/202612/1080P_4000K.m3u8"))
+    assertTrue(variants[0].videoUrl.startsWith("https://cdn.vimeocdn.com/hls/videos/202612/1080P_4000K.m3u8"))
 
-    // 2. Site name & viewKey parsing across tube sites
-    assertEquals("Pornhub", WebViewExtractorEngine.inferSiteName("https://rt.pornhub.com/view_video.php?viewkey=66293eedd8944"))
-    assertEquals("66293eedd8944", WebViewExtractorEngine.parseViewKey("https://rt.pornhub.com/view_video.php?viewkey=66293eedd8944"))
-    assertEquals("xHamster", WebViewExtractorEngine.inferSiteName("https://xhwebsite.com/videos/sample-clip-98765"))
+    // 2. Site name & viewKey parsing across mainstream sites
+    assertEquals("Vimeo", WebViewExtractorEngine.inferSiteName("https://vimeo.com/987654321"))
+    assertEquals("987654321", WebViewExtractorEngine.parseViewKey("https://vimeo.com/987654321"))
+    assertEquals("Dailymotion", WebViewExtractorEngine.inferSiteName("https://www.dailymotion.com/video/x8abcde"))
+    assertEquals("https://duckduckgo.com/", BrowserTabManager.DEFAULT_HOME_URL)
 
-    // 3. 3-Layer AdBlocker Shield: blocks ad networks & cam popups, never blocks real CDN streams or normal web domains
-    assertTrue(BrowserTabManager.isBlockedAdRequest("https://syndication.exoclick.com/ads.js"))
-    assertTrue(BrowserTabManager.isBlockedAdRequest("https://ptj.tjunky.com/banner_ad"))
-    assertTrue(BrowserTabManager.isPrerollVastRequest("https://ads.trafficjunky.net/vast.xml?zone=1"))
-    assertFalse(BrowserTabManager.isBlockedAdRequest("https://ev-h.phncdn.com/hls/videos/1080p.m3u8"))
-    assertFalse(BrowserTabManager.isBlockedAdOrRedirect("https://www.porntrex.com/video/123/sample/", "https://www.xvideos.com/"))
-    assertTrue(BrowserTabManager.isBlockedAdOrRedirect("https://go.adtracker.example/click.php?aff_id=99", "https://www.xvideos.com/"))
+    // 3. 3-Layer AdBlocker Shield: blocks ad networks & popups, never blocks real CDN streams or normal web domains
+    assertTrue(BrowserTabManager.isBlockedAdRequest("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"))
+    assertTrue(BrowserTabManager.isBlockedAdRequest("https://cdn.popads.net/pop.js"))
+    assertTrue(BrowserTabManager.isPrerollVastRequest("https://ads.example.net/vast.xml?zone=1"))
+    assertFalse(BrowserTabManager.isBlockedAdRequest("https://cdn.vimeocdn.com/hls/videos/1080p.m3u8"))
+    assertFalse(BrowserTabManager.isBlockedAdOrRedirect("https://vimeo.com/123456", "https://www.dailymotion.com/"))
+    assertTrue(BrowserTabManager.isBlockedAdOrRedirect("https://go.adtracker.example/click.php?aff_id=99", "https://www.dailymotion.com/"))
 
     // 4. Live Browser detected JSON parsing (Direct MP4 sorted ahead of HLS Stream)
     val liveJson = """
       {
-        "pageUrl": "https://www.xvideos.com/video999/test_clip",
-        "title": "Live Browser Sniffed Clip - XVIDEOS.COM",
-        "thumb": "https:\/\/cdn.xvideos.com\/thumb.jpg",
+        "pageUrl": "https://www.dailymotion.com/video/x8abcde",
+        "title": "Live Browser Sniffed Clip",
+        "thumb": "https:\/\/cdn.dmcdn.net\/thumb.jpg",
         "duration": 185,
-        "uploader": "XVideos",
+        "uploader": "Dailymotion",
         "defs": [
-          {"quality": "1080", "videoUrl": "https:\/\/cdn.xvideos.com\/hls\/1080p.m3u8", "format": "hls"},
-          {"quality": "720", "videoUrl": "https:\/\/cdn.xvideos.com\/mp4\/720p.mp4", "format": "mp4"}
+          {"quality": "1080", "videoUrl": "https:\/\/cdn.dmcdn.net\/hls\/1080p.m3u8", "format": "hls"},
+          {"quality": "720", "videoUrl": "https:\/\/cdn.dmcdn.net\/mp4\/720p.mp4", "format": "mp4"}
         ]
       }
     """.trimIndent()

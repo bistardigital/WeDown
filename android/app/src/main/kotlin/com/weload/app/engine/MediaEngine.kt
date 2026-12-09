@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 /**
  * Pure Kotlin/JVM unified multi-platform media engine combining:
  * - NewPipeEngine (YouTube & YouTube Music multi-client cascade: VISIONOS + ANDROID_VR + ANDROID + IOS + NewPipeExtractor)
- * - SocialMediaEngine (Facebook, Instagram, TikTok, X/Twitter, Threads, LinkedIn, Spotify, SoundCloud, Bandcamp, Adult & Universal HTML5/HLS)
+ * - SocialMediaEngine (Facebook, Instagram, TikTok, X/Twitter, Threads, LinkedIn, Spotify, SoundCloud, Bandcamp & Universal HTML5/HLS)
  *
  * Contains zero native .so executables so the APK passes all Play Protect & OEM security checks.
  */

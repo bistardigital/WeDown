@@ -368,16 +368,11 @@ fun BrowserScreen(
   val isVideoPage = remember(currentUrl, liveDetectedVideo) {
     val lower = currentUrl.lowercase()
     liveDetectedVideo != null ||
-      lower.contains("view_video.php") ||
-      lower.contains("viewkey=") ||
       lower.contains("/embed/") ||
       lower.contains("/video") ||
       lower.contains("/watch") ||
-      lower.contains("xvideos.com/video") ||
-      lower.contains("xnxx.com/video") ||
-      lower.contains("xhamster.com/videos") ||
-      lower.contains("spankbang.com/") ||
-      lower.contains("eporner.com/video")
+      lower.contains("/reel") ||
+      lower.contains("/shorts/")
   }
 
   BackHandler(enabled = isBrowserVisible && (showFindInPageBar || canGoBack)) {
@@ -436,7 +431,6 @@ fun BrowserScreen(
                 .padding(horizontal = 8.dp),
             ) {
               val engineBadgeText = when (searchEngineMode) {
-                "PORNHUB" -> "PH"
                 "GOOGLE" -> "G"
                 "YOUTUBE" -> "YT"
                 else -> "🦆DDG"
@@ -448,15 +442,13 @@ fun BrowserScreen(
                   .background(primary.copy(alpha = 0.16f))
                   .clickable {
                     val next = when (searchEngineMode) {
-                      "DUCKDUCKGO" -> "PORNHUB"
-                      "PORNHUB" -> "GOOGLE"
+                      "DUCKDUCKGO" -> "GOOGLE"
                       "GOOGLE" -> "YOUTUBE"
                       else -> "DUCKDUCKGO"
                     }
                     browserTabManager.setSearchEngineMode(next)
                     val label = when (next) {
                       "DUCKDUCKGO" -> "DuckDuckGo Search"
-                      "PORNHUB" -> "Pornhub Search"
                       "GOOGLE" -> "Google Search"
                       else -> "YouTube Search"
                     }
@@ -694,7 +686,6 @@ fun BrowserScreen(
                 DropdownMenuItem(
                   text = {
                     val engName = when (searchEngineMode) {
-                      "PORNHUB" -> "Pornhub"
                       "GOOGLE" -> "Google"
                       "YOUTUBE" -> "YouTube"
                       else -> "DuckDuckGo"
@@ -704,8 +695,7 @@ fun BrowserScreen(
                   leadingIcon = { Icon(Icons.AutoMirrored.Filled.ManageSearch, null, tint = primary) },
                   onClick = {
                     val next = when (searchEngineMode) {
-                      "DUCKDUCKGO" -> "PORNHUB"
-                      "PORNHUB" -> "GOOGLE"
+                      "DUCKDUCKGO" -> "GOOGLE"
                       "GOOGLE" -> "YOUTUBE"
                       else -> "DUCKDUCKGO"
                     }
@@ -1706,7 +1696,7 @@ fun BrowserScreen(
               Column(modifier = Modifier.weight(1f)) {
                 Text("Block Ad Networks & Banners", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Text(
-                  "Blocks TrafficJunky, ExoClick, JuicyAds & cosmetic banners",
+                  "Blocks ad networks, trackers & cosmetic banners",
                   fontSize = 11.sp,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1728,7 +1718,7 @@ fun BrowserScreen(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
               Column(modifier = Modifier.weight(1f)) {
-                Text("Block Popups & Cam Redirects", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Block Popups & Redirects", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Text(
                   "Prevents window.open popunders & invisible click-hijack overlays",
                   fontSize = 11.sp,

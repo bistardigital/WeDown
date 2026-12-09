@@ -445,16 +445,16 @@ fun HomeScreen(vm: MainViewModel, onQueued: (Int) -> Unit) {
             }
 
             val quickSites = listOf(
-              "🦆 DuckDuckGo" to "https://duckduckgo.com/?kp=-2",
+              "🦆 DuckDuckGo" to "https://duckduckgo.com/",
               "▶ YouTube" to "https://m.youtube.com",
               "🎵 YT Music" to "https://music.youtube.com",
-              "🔥 Pornhub" to "https://www.pornhub.com",
-              "🎬 XVideos" to "https://www.xvideos.com",
-              "⚡ XNXX" to "https://www.xnxx.com",
-              "🐹 xHamster" to "https://xhamster.com",
-              "💥 SpankBang" to "https://spankbang.com",
-              "📺 Eporner" to "https://www.eporner.com",
-              "🔴 RedTube" to "https://www.redtube.com",
+              "📘 Facebook" to "https://m.facebook.com",
+              "📸 Instagram" to "https://www.instagram.com",
+              "🎵 TikTok" to "https://www.tiktok.com",
+              "𝕏 X / Twitter" to "https://x.com",
+              "☁ SoundCloud" to "https://m.soundcloud.com",
+              "🎬 Vimeo" to "https://vimeo.com",
+              "📺 Dailymotion" to "https://www.dailymotion.com",
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

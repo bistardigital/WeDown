@@ -42,32 +42,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <!-- Direct link opening support merged from PHDownloader / Videoload -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="www.pornhub.com" />
-                <data android:scheme="https" android:host="pornhub.com" />
-                <data android:scheme="https" android:host="www.pornhub.org" />
-                <data android:scheme="https" android:host="rt.pornhub.com" />
-                <data android:scheme="https" android:host="es.pornhub.com" />
-                <data android:scheme="https" android:host="de.pornhub.com" />
-                <data android:scheme="https" android:host="fr.pornhub.com" />
-                <data android:scheme="https" android:host="nl.pornhub.com" />
-                <data android:scheme="https" android:host="jp.pornhub.com" />
-                <data android:scheme="https" android:host="www.xvideos.com" />
-                <data android:scheme="https" android:host="xvideos.com" />
-                <data android:scheme="https" android:host="www.xnxx.com" />
-                <data android:scheme="https" android:host="xnxx.com" />
-                <data android:scheme="https" android:host="xhamster.com" />
-                <data android:scheme="https" android:host="www.xhamster.com" />
-                <data android:scheme="https" android:host="spankbang.com" />
-                <data android:scheme="https" android:host="www.spankbang.com" />
-                <data android:scheme="https" android:host="www.eporner.com" />
-                <data android:scheme="https" android:host="www.redtube.com" />
-                <data android:scheme="https" android:host="www.youporn.com" />
-            </intent-filter>
         </activity>
 
         <service

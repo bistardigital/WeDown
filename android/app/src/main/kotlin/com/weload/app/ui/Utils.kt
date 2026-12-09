@@ -82,21 +82,6 @@ fun extractAllUrls(text: String?): List<String> {
 private val socialHosts = listOf(
   "youtube.com/", "youtu.be/", "music.youtube.com/",
   "soundcloud.com/", "on.soundcloud.com/", "bandcamp.com/", "audiomack.com/", "mixcloud.com/", "open.spotify.com/",
-  "pornhub.com/", "pornhub.org/", "pornhubpremium.com/",
-  "xvideos.com/", "xvideos.es/", "xvideos2.com/", "xvideos3.com/", "xvideos4.com/", "xvideos5.com/", "xv-ru.com/",
-  "xnxx.com/", "xnxx.tv/", "xnxx.es/", "xnxx2.com/", "xnxx3.com/", "xnxx.health/",
-  "xhamster.com/", "xhamster.desi/", "xhamster.one/", "xhamster2.com/", "xhamster3.com/", "xhamster4.com/",
-  "xhwebsite.com/", "xhopen.com/", "xhaccess.com/", "xhtotal.com/", "xhspot.com/", "xhbranch.com/", "xhchannel.com/",
-  "spankbang.com/", "spankbang.party/", "spankbang.obi/", "sb-cd.com/",
-  "redtube.com/", "youporn.com/", "tube8.com/", "thumbzilla.com/",
-  "eporner.com/", "motherless.com/", "beeg.com/",
-  "tnaflix.com/", "empflix.com/", "moviefap.com/",
-  "txxx.com/", "upornia.com/", "hclips.com/", "vjav.com/", "hotmovs.com/", "tubepornclassic.com/", "voyeurhit.com/",
-  "porntrex.com/", "hqporner.com/", "mydaddy.cc/", "sxyprn.com/", "sxyprn.net/",
-  "fuq.com/", "drtuber.com/", "sunporno.com/", "anysex.com/", "cumlouder.com/", "zbporn.com/",
-  "xozilla.com/", "pornone.com/", "3movs.com/", "4tube.com/", "porndig.com/", "fapster.xxx/", "hdzog.com/",
-  "missav.com/", "missav.ws/", "jable.tv/", "supjav.com/", "njav.tv/", "javhd.com/", "javmost.com/",
-  "erome.com/", "rule34video.com/", "hanime.tv/", "chaturbate.com/", "stripchat.com/",
   "facebook.com/", "fb.watch/", "fb.gg/", "fb.com/",
   "instagram.com/", "instagr.am/",
   "threads.net/", "threads.com/",
@@ -106,11 +91,6 @@ private val socialHosts = listOf(
   "reddit.com/", "redd.it/",
   "pinterest.com/", "pin.it/",
   "vimeo.com/", "dailymotion.com/", "twitch.tv/", "bilibili.com/", "rumble.com/", "odysee.com/", "bitchute.com/", "streamable.com/", "vk.com/", "ok.ru/",
-)
-
-private val dynamicAdultHostRegex = Regex(
-  """https?://(?:[\w-]+\.)?(?:xvideos\d*|xnxx\d*|xhamster\d*|pornhub\w*|spankbang|eporner|redtube|youporn|tube8|thumbzilla|tnaflix|empflix|porntrex|hqporner|sxyprn|motherless|beeg|txxx|upornia|hclips|vjav|hdzog|xozilla|zbporn|missav|jable|erome|rule34video)\.[a-z]{2,}/""",
-  RegexOption.IGNORE_CASE,
 )
 
 fun isAudioCentricUrl(url: String?): Boolean {
@@ -131,10 +111,9 @@ fun isSupportedSocialUrl(url: String?): Boolean {
   if (!u.startsWith("http://") && !u.startsWith("https://")) return false
   val clean = u.substringBefore("?").substringBefore("#")
   return socialHosts.any { it in u } ||
-    dynamicAdultHostRegex.containsMatchIn(u) ||
     isAudioCentricUrl(u) ||
     clean.endsWith(".mp4") || clean.endsWith(".m3u8") || clean.endsWith(".webm") || clean.endsWith(".mov") ||
-    "/video" in u || "/watch" in u || "/reel" in u || "/shorts/" in u || "/embed/" in u || "viewkey=" in u || "/track/" in u
+    "/video" in u || "/watch" in u || "/reel" in u || "/shorts/" in u || "/embed/" in u || "/track/" in u
 }
 
 private fun resolveShareableUri(context: Context, file: File): Uri? {

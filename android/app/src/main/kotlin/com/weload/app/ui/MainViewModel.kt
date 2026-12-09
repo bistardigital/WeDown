@@ -67,13 +67,13 @@ class MainViewModel : ViewModel() {
   fun openInBrowser(urlOrQuery: String) {
     val clean = urlOrQuery.trim()
     val target = if (clean.isBlank()) {
-      "https://duckduckgo.com/?kp=-2"
+      "https://duckduckgo.com/"
     } else if (clean.startsWith("http://") || clean.startsWith("https://")) {
       clean
     } else if (clean.contains(".") && !clean.contains(" ")) {
       "https://$clean"
     } else {
-      "https://duckduckgo.com/?q=${android.net.Uri.encode(clean)}&kp=-2"
+      "https://duckduckgo.com/?q=${android.net.Uri.encode(clean)}"
     }
     tab = 1
     _browserNavRequests.tryEmit(target)
@@ -82,9 +82,9 @@ class MainViewModel : ViewModel() {
   fun searchDuckDuckGoInBrowser(query: String) {
     val q = query.trim()
     val target = if (q.isBlank() || q.startsWith("http://") || q.startsWith("https://")) {
-      if (q.isBlank()) "https://duckduckgo.com/?kp=-2" else q
+      if (q.isBlank()) "https://duckduckgo.com/" else q
     } else {
-      "https://duckduckgo.com/?q=${android.net.Uri.encode(q)}&kp=-2"
+      "https://duckduckgo.com/?q=${android.net.Uri.encode(q)}"
     }
     tab = 1
     _browserNavRequests.tryEmit(target)

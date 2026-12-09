@@ -13,7 +13,7 @@ enum class AudioFormat(val ext: String, val label: String) {
   OPUS("opus", "OPUS (Hi-Fi)"),
 }
 
-/** Individual Direct MP4 or HLS Stream quality variant (merged from PHDownloader / Videoload). */
+/** Individual Direct MP4 or HLS Stream quality variant. */
 @Serializable
 data class VideoStreamVariant(
   val quality: String,          // e.g. "1080p", "720p", "480p", "240p"

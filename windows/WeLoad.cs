@@ -39,7 +39,6 @@ namespace WeLoadWindows
     public enum SocialPlatform
     {
         YouTube,
-        Pornhub,
         Facebook,
         Instagram,
         Threads,
@@ -553,7 +552,6 @@ namespace WeLoadWindows
             {
                 switch (Platform)
                 {
-                    case SocialPlatform.Pornhub: return "Pornhub";
                     case SocialPlatform.Facebook: return "Facebook";
                     case SocialPlatform.Instagram: return "Instagram";
                     case SocialPlatform.Threads: return "Threads";
@@ -1183,7 +1181,7 @@ namespace WeLoadWindows
             btnFetch.Click += async (s, e) => await FetchMediaInfoAsync(false);
             pnlUrlCard.Controls.Add(btnFetch);
 
-            // Quick Launch Sites & Search Engines Row (merged from PHDownloader)
+            // Quick Launch Sites & Search Engines Row
             FlowLayoutPanel flpQuickSites = new FlowLayoutPanel
             {
                 Location = new Point(16, 118),
@@ -1194,16 +1192,16 @@ namespace WeLoadWindows
             };
             Tuple<string, string>[] quickSites = new Tuple<string, string>[]
             {
-                Tuple.Create("🦆 DuckDuckGo", "https://duckduckgo.com/?kp=-2"),
+                Tuple.Create("🦆 DuckDuckGo", "https://duckduckgo.com/"),
                 Tuple.Create("▶ YouTube", "https://www.youtube.com"),
                 Tuple.Create("🎵 YT Music", "https://music.youtube.com"),
-                Tuple.Create("🔥 Pornhub", "https://www.pornhub.com"),
-                Tuple.Create("🎬 XVideos", "https://www.xvideos.com"),
-                Tuple.Create("⚡ XNXX", "https://www.xnxx.com"),
-                Tuple.Create("🐹 xHamster", "https://xhamster.com"),
-                Tuple.Create("💥 SpankBang", "https://spankbang.com"),
-                Tuple.Create("📺 Eporner", "https://www.eporner.com"),
-                Tuple.Create("🔴 RedTube", "https://www.redtube.com")
+                Tuple.Create("📘 Facebook", "https://www.facebook.com"),
+                Tuple.Create("📸 Instagram", "https://www.instagram.com"),
+                Tuple.Create("🎵 TikTok", "https://www.tiktok.com"),
+                Tuple.Create("𝕏 X / Twitter", "https://x.com"),
+                Tuple.Create("☁ SoundCloud", "https://soundcloud.com"),
+                Tuple.Create("🎬 Vimeo", "https://vimeo.com"),
+                Tuple.Create("📺 Dailymotion", "https://www.dailymotion.com")
             };
             foreach (var qs in quickSites)
             {
@@ -2087,7 +2085,7 @@ namespace WeLoadWindows
             {
                 var bareMatch = Regex.Match(
                     text,
-                    @"(?:^|\s)((?:www\.|m\.|(?:music\.youtube\.com|youtube\.com|youtu\.be|soundcloud\.com|on\.soundcloud\.com|bandcamp\.com|audiomack\.com|mixcloud\.com|pornhub\.com|pornhub\.org|xvideos\d*\.com|xnxx\d*\.com|xhamster\d*\.com|spankbang\.com|eporner\.com|redtube\.com|youporn\.com|tube8\.com|thumbzilla\.com|porntrex\.com|hqporner\.com|motherless\.com|beeg\.com|txxx\.com|missav\.com|jable\.tv|facebook\.com|fb\.watch|instagram\.com|instagr\.am|threads\.net|threads\.com|linkedin\.com|x\.com|twitter\.com|tiktok\.com|reddit\.com|vimeo\.com|dailymotion\.com)/)\S+)",
+                    @"(?:^|\s)((?:www\.|m\.|(?:music\.youtube\.com|youtube\.com|youtu\.be|soundcloud\.com|on\.soundcloud\.com|bandcamp\.com|audiomack\.com|mixcloud\.com|open\.spotify\.com|facebook\.com|fb\.watch|instagram\.com|instagr\.am|threads\.net|threads\.com|linkedin\.com|x\.com|twitter\.com|tiktok\.com|reddit\.com|vimeo\.com|dailymotion\.com)/)\S+)",
                     RegexOptions.IgnoreCase);
                 if (bareMatch.Success)
                 {
@@ -2105,21 +2103,6 @@ namespace WeLoadWindows
             {
                 "youtube.com/", "youtu.be/", "music.youtube.com/",
                 "soundcloud.com/", "on.soundcloud.com/", "bandcamp.com/", "audiomack.com/", "mixcloud.com/", "open.spotify.com/",
-                "pornhub.com/", "pornhub.org/", "pornhubpremium.com/",
-                "xvideos.com/", "xvideos.es/", "xvideos2.com/", "xvideos3.com/", "xvideos4.com/", "xv-ru.com/",
-                "xnxx.com/", "xnxx.tv/", "xnxx.es/", "xnxx2.com/", "xnxx.health/",
-                "xhamster.com/", "xhamster.desi/", "xhamster.one/", "xhamster2.com/", "xhamster3.com/",
-                "xhwebsite.com/", "xhopen.com/", "xhaccess.com/", "xhtotal.com/", "xhspot.com/", "xhbranch.com/",
-                "spankbang.com/", "spankbang.party/", "spankbang.obi/", "sb-cd.com/",
-                "redtube.com/", "youporn.com/", "tube8.com/", "thumbzilla.com/",
-                "eporner.com/", "motherless.com/", "beeg.com/",
-                "tnaflix.com/", "empflix.com/", "moviefap.com/",
-                "txxx.com/", "upornia.com/", "hclips.com/", "vjav.com/", "hotmovs.com/", "tubepornclassic.com/", "voyeurhit.com/",
-                "porntrex.com/", "hqporner.com/", "mydaddy.cc/", "sxyprn.com/", "sxyprn.net/",
-                "fuq.com/", "drtuber.com/", "sunporno.com/", "anysex.com/", "cumlouder.com/", "zbporn.com/",
-                "xozilla.com/", "pornone.com/", "3movs.com/", "4tube.com/", "porndig.com/", "fapster.xxx/", "hdzog.com/",
-                "missav.com/", "missav.ws/", "jable.tv/", "supjav.com/", "njav.tv/", "javhd.com/", "erome.com/",
-                "rule34video.com/", "hanime.tv/", "chaturbate.com/", "stripchat.com/",
                 "facebook.com/", "fb.watch/", "fb.gg/", "fb.com/",
                 "instagram.com/", "instagr.am/",
                 "threads.net/", "threads.com/",
@@ -2134,7 +2117,7 @@ namespace WeLoadWindows
             {
                 if (low.Contains(h)) return u;
             }
-            if (low.Contains("/video") || low.Contains("/watch") || low.Contains("/reel") || low.Contains("/shorts/") || low.Contains("/embed/") || low.Contains("viewkey=") || low.Contains("/track/"))
+            if (low.Contains("/video") || low.Contains("/watch") || low.Contains("/reel") || low.Contains("/shorts/") || low.Contains("/embed/") || low.Contains("/track/"))
             {
                 return u;
             }
@@ -2217,17 +2200,9 @@ namespace WeLoadWindows
             pnlMediaCard.Visible = false;
         }
 
-        private static readonly Regex DynamicAdultDomainRegex = new Regex(
-            @"(?:^|[./])(?:pornhub\w*|xvideos\d*|xv-ru|xnxx\d*|xhamster\d*|xhwebsite|xhopen|xhaccess|xhtotal|xhspot|xhbranch|xhchannel|spankbang|eporner|redtube|youporn|tube8|thumbzilla|tnaflix|empflix|moviefap|porntrex|hqporner|mydaddy|sxyprn|fuq|drtuber|sunporno|anysex|cumlouder|zbporn|vjav|xozilla|pornone|3movs|4tube|porndig|fapster|hdzog|missav|jable|supjav|njav|javhd|erome|motherless|beeg|txxx|upornia|hclips|hotmovs|tubepornclassic|voyeurhit|rule34video|hanime|chaturbate|stripchat)\.",
-            RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
         internal SocialPlatform DetectPlatform(string url)
         {
             string u = (url ?? "").ToLowerInvariant();
-            if (DynamicAdultDomainRegex.IsMatch(u))
-            {
-                return SocialPlatform.Pornhub;
-            }
             if (u.Contains("facebook.com") || u.Contains("fb.watch") || u.Contains("fb.gg") || u.Contains("fb.com"))
                 return SocialPlatform.Facebook;
             if (u.Contains("instagram.com") || u.Contains("instagr.am"))
@@ -2552,15 +2527,12 @@ namespace WeLoadWindows
 
                 if (firstEx != null)
                 {
-                    // Auto-retry with installed browser cookies (including Pornhub / adult sites / FB / IG)
+                    // Auto-retry with installed browser cookies (FB / IG / Social sites)
                     if (!token.IsCancellationRequested && (useCookies || platform != SocialPlatform.YouTube))
                     {
                         string fallbackCookieArg = useCookies ? "" : ("--cookies-from-browser " + browserName);
-                        string phAgeHeader = platform == SocialPlatform.Pornhub
-                            ? "--add-header \"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; platform=pc\""
-                            : "";
-                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} {2} \"{3}\"",
-                            single ? "--no-playlist" : "", fallbackCookieArg, phAgeHeader, url);
+                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} \"{2}\"",
+                            single ? "--no-playlist" : "", fallbackCookieArg, url);
                         try
                         {
                             jsonOut = await Task.Run(() => RunCommandCaptureStdout(YtDlpPath, fallbackArgs, token), token);
@@ -2636,8 +2608,7 @@ namespace WeLoadWindows
 
         private MediaMetadata ParseMetadata(string url, string rawUrl, SocialPlatform platform, Dictionary<string, object> root)
         {
-            string defaultPlatformName = platform == SocialPlatform.Pornhub ? "Pornhub Video"
-                : platform == SocialPlatform.Facebook ? "Facebook Video"
+            string defaultPlatformName = platform == SocialPlatform.Facebook ? "Facebook Video"
                 : platform == SocialPlatform.Instagram ? "Instagram Reel/Post"
                 : platform == SocialPlatform.Threads ? "Threads Video"
                 : platform == SocialPlatform.LinkedIn ? "LinkedIn Video"
@@ -2740,21 +2711,6 @@ namespace WeLoadWindows
             string lowUrl = (meta.RawInputUrl ?? meta.Url ?? "").ToLowerInvariant();
             switch (meta.Platform)
             {
-                case SocialPlatform.Pornhub:
-                    lblPlatformBadge.Text = lowUrl.Contains("xvideos") || lowUrl.Contains("xv-ru") ? "XVIDEOS"
-                        : lowUrl.Contains("xnxx") ? "XNXX"
-                        : lowUrl.Contains("xhamster") || lowUrl.Contains("xhwebsite") ? "XHAMSTER"
-                        : lowUrl.Contains("spankbang") ? "SPANKBANG"
-                        : lowUrl.Contains("redtube") ? "REDTUBE"
-                        : lowUrl.Contains("youporn") ? "YOUPORN"
-                        : lowUrl.Contains("eporner") ? "EPORNER"
-                        : lowUrl.Contains("pornhub") ? "PORNHUB"
-                        : "ADULT 18+";
-                    lblPlatformBadge.BackColor = Color.FromArgb(255, 153, 0);
-                    lblPlatformBadge.ForeColor = Color.Black;
-                    btnDownloadNow.BackColor = Color.FromArgb(255, 153, 0);
-                    btnDownloadNow.ForeColor = Color.Black;
-                    break;
                 case SocialPlatform.Facebook:
                     lblPlatformBadge.Text = "FACEBOOK";
                     lblPlatformBadge.BackColor = AccentFbBlue;
@@ -3284,11 +3240,6 @@ namespace WeLoadWindows
                 args.Add("--user-agent");
                 args.Add("\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36\"");
             }
-            else if (job.Platform == SocialPlatform.Pornhub)
-            {
-                args.Add("--add-header");
-                args.Add("\"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; platform=pc\"");
-            }
 
             bool hasFfmpeg = HasFfmpegAvailable();
             if (File.Exists(FfmpegPath))
@@ -3428,7 +3379,7 @@ namespace WeLoadWindows
                         }
                     }
 
-                    // 2. Universal Any-Site / Adult direct stream + Headless Chromium DOM fallback if yt-dlp could not parse the page directly
+                    // 2. Universal Any-Site direct stream + Headless Chromium DOM fallback if yt-dlp could not parse the page directly
                     if (!job.Url.Contains(".mp4") && !job.Url.Contains(".m3u8"))
                     {
                         var fallbackMeta = TryExtractUniversalWebMetadata(job.Url, job.RawInputUrl ?? job.Url, job.Platform);
@@ -3489,26 +3440,10 @@ namespace WeLoadWindows
 
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
                 var sharedJar = new CookieContainer();
-                Action<string> seedAgeCookies = target =>
-                {
-                    try
-                    {
-                        var uObj = new Uri(target);
-                        string domain = uObj.Host.StartsWith("www.") ? uObj.Host.Substring(3) : uObj.Host;
-                        string[] parts = domain.Split('.');
-                        if (parts.Length >= 2) domain = parts[parts.Length - 2] + "." + parts[parts.Length - 1];
-                        sharedJar.Add(new Cookie("age_verified", "1", "/", "." + domain));
-                        sharedJar.Add(new Cookie("accessAgeDisclaimerPH", "1", "/", "." + domain));
-                        sharedJar.Add(new Cookie("accessAgeDisclaimerUK", "1", "/", "." + domain));
-                        sharedJar.Add(new Cookie("platform", "pc", "/", "." + domain));
-                    }
-                    catch { }
-                };
 
                 string finalPageUrl = url;
                 Func<string, string, bool, string> fetchWebText = (targetUrl, referer, isMainPage) =>
                 {
-                    seedAgeCookies(targetUrl);
                     var req = (HttpWebRequest)WebRequest.Create(targetUrl);
                     req.Method = "GET";
                     req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
@@ -3516,16 +3451,6 @@ namespace WeLoadWindows
                     if (!string.IsNullOrEmpty(referer))
                     {
                         req.Referer = referer;
-                        try
-                        {
-                            string pHost = new Uri(referer).Host.ToLowerInvariant();
-                            string tHost = new Uri(targetUrl).Host.ToLowerInvariant();
-                            if (pHost == tHost || targetUrl.Contains("/media/") || targetUrl.Contains("get_media") || targetUrl.Contains("/xhr/video/"))
-                            {
-                                req.Headers.Add("X-Requested-With", "XMLHttpRequest");
-                            }
-                        }
-                        catch { }
                     }
                     req.CookieContainer = sharedJar;
                     req.Timeout = 15000;
@@ -3537,7 +3462,6 @@ namespace WeLoadWindows
                         if (isMainPage && resp.ResponseUri != null)
                         {
                             finalPageUrl = resp.ResponseUri.ToString();
-                            seedAgeCookies(finalPageUrl);
                         }
                         return sr.ReadToEnd();
                     }
@@ -3580,66 +3504,6 @@ namespace WeLoadWindows
             {
                 return null;
             }
-        }
-
-        internal static string EpornerHashToBase36(string hexHash)
-        {
-            if (string.IsNullOrWhiteSpace(hexHash) || hexHash.Trim().Length < 32) return null;
-            string clean = hexHash.Trim().Substring(0, 32).ToLowerInvariant();
-            const string alphabet = "0123456789abcdefghijklmnopqrstuvwxyz";
-            var sb = new StringBuilder();
-            for (int offset = 0; offset < 32; offset += 8)
-            {
-                long val;
-                if (!long.TryParse(clean.Substring(offset, 8), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out val))
-                    return null;
-                if (val == 0)
-                {
-                    sb.Append('0');
-                    continue;
-                }
-                var chunk = new StringBuilder();
-                while (val > 0)
-                {
-                    chunk.Insert(0, alphabet[(int)(val % 36)]);
-                    val /= 36;
-                }
-                sb.Append(chunk.ToString());
-            }
-            return sb.ToString();
-        }
-
-        internal static string ExtractBalancedJsonArrayAfterKey(string text, string key)
-        {
-            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(key)) return null;
-            var m = Regex.Match(text, "\"" + Regex.Escape(key) + @"""\s*:\s*\[");
-            if (!m.Success) return null;
-            int openIdx = text.IndexOf('[', m.Index);
-            if (openIdx < 0) return null;
-            int depth = 0;
-            bool inStr = false;
-            bool esc = false;
-            for (int i = openIdx; i < text.Length; i++)
-            {
-                char c = text[i];
-                if (inStr)
-                {
-                    if (esc) esc = false;
-                    else if (c == '\\') esc = true;
-                    else if (c == '"') inStr = false;
-                }
-                else
-                {
-                    if (c == '"') inStr = true;
-                    else if (c == '[') depth++;
-                    else if (c == ']')
-                    {
-                        depth--;
-                        if (depth == 0) return text.Substring(openIdx, i - openIdx + 1);
-                    }
-                }
-            }
-            return null;
         }
 
         internal static long ParseIso8601DurationSec(string iso)
@@ -3756,241 +3620,7 @@ namespace WeLoadWindows
 
             var qualityMap = new Dictionary<int, string>();
 
-            // 1. XVideos / XNXX html5player
-            var xvHigh = Regex.Match(html, @"setVideoUrlHigh\(\s*['""]([^'""]+)['""]\s*\)");
-            var xvLow = Regex.Match(html, @"setVideoUrlLow\(\s*['""]([^'""]+)['""]\s*\)");
-            var xvHls = Regex.Match(html, @"setVideoHLS\(\s*['""]([^'""]+)['""]\s*\)");
-            if (xvHigh.Success) qualityMap[720] = UnescapeJsonUrl(xvHigh.Groups[1].Value);
-            if (xvLow.Success) qualityMap[360] = UnescapeJsonUrl(xvLow.Groups[1].Value);
-            if (xvHls.Success && !qualityMap.ContainsKey(1080)) qualityMap[1080] = UnescapeJsonUrl(xvHls.Groups[1].Value);
-
-            // 2. SpankBang / xHamster / Eporner / Beeg / Pornhub-RedTube-YouPorn / KVS (Kernel Video Sharing)
-            int[] stdHeights = new int[] { 2160, 1440, 1080, 720, 480, 360, 240 };
-            foreach (int h in stdHeights)
-            {
-                var sbMatch = Regex.Match(html, string.Format(@"['""](?:m3u8_)?{0}p?['""]\s*:\s*\[\s*['""](https?:[^'""]+)['""]", h), RegexOptions.IgnoreCase);
-                if (sbMatch.Success && !qualityMap.ContainsKey(h))
-                {
-                    qualityMap[h] = UnescapeJsonUrl(sbMatch.Groups[1].Value);
-                }
-                var xhMatch = Regex.Match(html, string.Format(@"""{0}p""\s*:\s*""(https?:[^""]+\.mp4[^""]*)""", h), RegexOptions.IgnoreCase);
-                if (xhMatch.Success && !qualityMap.ContainsKey(h))
-                {
-                    qualityMap[h] = UnescapeJsonUrl(xhMatch.Groups[1].Value);
-                }
-                var beegMatch = Regex.Match(html, string.Format(@"""fl_cdn_{0}""\s*:\s*""([^""]+)""", h), RegexOptions.IgnoreCase);
-                if (beegMatch.Success && !qualityMap.ContainsKey(h))
-                {
-                    string bp = UnescapeJsonUrl(beegMatch.Groups[1].Value).TrimStart('/');
-                    qualityMap[h] = bp.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? bp : ("https://video.beeg.com/" + bp);
-                }
-            }
-            var sb4k = Regex.Match(html, @"['""]4k['""]\s*:\s*\[\s*['""](https?:[^'""]+)['""]", RegexOptions.IgnoreCase);
-            if (sb4k.Success && !qualityMap.ContainsKey(2160)) qualityMap[2160] = UnescapeJsonUrl(sb4k.Groups[1].Value);
-
-            // 2b. Eporner 4K–240p XHR + /dload/ links
-            if ((pageUrl ?? "").IndexOf("eporner.", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                var epVid = Regex.Match(html, @"(?:EP\.video\.player\.)?\bvid\s*[:=]\s*['""]([A-Za-z0-9]{6,20})['""]");
-                var epHash = Regex.Match(html, @"(?:EP\.video\.player\.)?\bhash\s*[:=]\s*['""]([0-9a-fA-F]{32})['""]");
-                if (epVid.Success && epHash.Success && fetchSubPage != null)
-                {
-                    string b36 = EpornerHashToBase36(epHash.Groups[1].Value);
-                    if (!string.IsNullOrEmpty(b36))
-                    {
-                        string host = "www.eporner.com";
-                        try { host = new Uri(pageUrl).Host; } catch { }
-                        string xhrUrl = string.Format("https://{0}/xhr/video/{1}?hash={2}&domain={0}&fallback=false&embed=false&supportedFormats=mp4,dash", host, epVid.Groups[1].Value, b36);
-                        string xhrJson = fetchSubPage(xhrUrl);
-                        if (!string.IsNullOrEmpty(xhrJson))
-                        {
-                            foreach (Match em in Regex.Matches(xhrJson, @"""(\d{3,4})p[^""]*""\s*:\s*\{[^{}]*""src""\s*:\s*""(https?:[^""]+)""", RegexOptions.IgnoreCase))
-                            {
-                                int eh;
-                                if (int.TryParse(em.Groups[1].Value, out eh) && !qualityMap.ContainsKey(eh))
-                                    qualityMap[eh] = UnescapeJsonUrl(em.Groups[2].Value);
-                            }
-                        }
-                    }
-                }
-                foreach (Match dm in Regex.Matches(html, @"href\s*=\s*['""]([^'""]*/dload/[^'""]+)['""]", RegexOptions.IgnoreCase))
-                {
-                    string dlUrl = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(dm.Groups[1].Value));
-                    if (!string.IsNullOrEmpty(dlUrl))
-                    {
-                        var hm = Regex.Match(dlUrl, @"(2160|1440|1080|720|480|360|240)p?", RegexOptions.IgnoreCase);
-                        int dh = hm.Success ? int.Parse(hm.Groups[1].Value) : 720;
-                        if (!qualityMap.ContainsKey(dh)) qualityMap[dh] = dlUrl;
-                    }
-                }
-            }
-
-            // 2c. Pornhub / RedTube / YouPorn / Tube8 / Thumbzilla balanced mediaDefinitions
-            string mdJson = ExtractBalancedJsonArrayAfterKey(html, "mediaDefinitions");
-            if (!string.IsNullOrEmpty(mdJson))
-            {
-                try
-                {
-                    var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-                    var mdArr = ser.Deserialize<System.Collections.ArrayList>(mdJson);
-                    if (mdArr != null)
-                    {
-                        foreach (var itemObj in mdArr)
-                        {
-                            var md = itemObj as Dictionary<string, object>;
-                            if (md == null) continue;
-                            string fmt = md.ContainsKey("format") && md["format"] != null ? md["format"].ToString().ToLowerInvariant() : "";
-                            string vUrl = md.ContainsKey("videoUrl") && md["videoUrl"] != null ? md["videoUrl"].ToString() : "";
-                            if (string.IsNullOrEmpty(vUrl)) continue;
-                            int qHeight = 0;
-                            int qMaxArr = 0;
-                            if (md.ContainsKey("quality") && md["quality"] != null)
-                            {
-                                var qArr = md["quality"] as System.Collections.ArrayList;
-                                if (qArr != null)
-                                {
-                                    foreach (var qElem in qArr)
-                                    {
-                                        if (qElem == null) continue;
-                                        int qv;
-                                        if (int.TryParse(Regex.Replace(qElem.ToString(), @"\D", ""), out qv) && qv > qMaxArr)
-                                            qMaxArr = qv;
-                                    }
-                                }
-                                else
-                                {
-                                    var qDigits = Regex.Match(md["quality"].ToString(), @"\d{3,4}");
-                                    if (qDigits.Success) int.TryParse(qDigits.Value, out qHeight);
-                                }
-                            }
-                            if (fmt == "mp4" && (vUrl.Contains("/media/mp4") || vUrl.Contains("get_media")) && fetchSubPage != null)
-                            {
-                                string resolvedEp = ResolveRelativeWebUrl(pageUrl, vUrl);
-                                string subJson = !string.IsNullOrEmpty(resolvedEp) ? fetchSubPage(resolvedEp) : null;
-                                if (!string.IsNullOrEmpty(subJson) && subJson.TrimStart().StartsWith("["))
-                                {
-                                    var subArr = ser.Deserialize<System.Collections.ArrayList>(subJson);
-                                    if (subArr != null)
-                                    {
-                                        foreach (var subItem in subArr)
-                                        {
-                                            var sd = subItem as Dictionary<string, object>;
-                                            if (sd == null || !sd.ContainsKey("videoUrl") || sd["videoUrl"] == null) continue;
-                                            string direct = sd["videoUrl"].ToString();
-                                            int sh = 720;
-                                            if (sd.ContainsKey("height") && sd["height"] != null) int.TryParse(sd["height"].ToString(), out sh);
-                                            else if (sd.ContainsKey("quality") && sd["quality"] != null) int.TryParse(Regex.Replace(sd["quality"].ToString(), @"\D", ""), out sh);
-                                            if (direct.StartsWith("http", StringComparison.OrdinalIgnoreCase) && sh >= 144)
-                                                qualityMap[sh] = direct;
-                                        }
-                                    }
-                                }
-                            }
-                            else if (fmt == "hls")
-                            {
-                                string fullHls = ResolveRelativeWebUrl(pageUrl, vUrl);
-                                if (!string.IsNullOrEmpty(fullHls))
-                                {
-                                    if (qHeight >= 144)
-                                    {
-                                        if (!qualityMap.ContainsKey(qHeight)) qualityMap[qHeight] = fullHls;
-                                    }
-                                    else
-                                    {
-                                        bool parsedMaster = false;
-                                        if (fetchSubPage != null)
-                                        {
-                                            string m3u8Txt = fetchSubPage(fullHls);
-                                            if (!string.IsNullOrEmpty(m3u8Txt) && m3u8Txt.IndexOf("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase) >= 0)
-                                            {
-                                                string[] mLines = m3u8Txt.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                                                int pendingH = 0;
-                                                foreach (string rawL in mLines)
-                                                {
-                                                    string ln = rawL.Trim();
-                                                    if (ln.StartsWith("#EXT-X-STREAM-INF", StringComparison.OrdinalIgnoreCase))
-                                                    {
-                                                        var rm = Regex.Match(ln, @"RESOLUTION\s*=\s*(\d+)x(\d+)", RegexOptions.IgnoreCase);
-                                                        if (rm.Success)
-                                                        {
-                                                            int rw = int.Parse(rm.Groups[1].Value);
-                                                            int rh = int.Parse(rm.Groups[2].Value);
-                                                            pendingH = Math.Min(rw, rh);
-                                                        }
-                                                    }
-                                                    else if (!ln.StartsWith("#"))
-                                                    {
-                                                        string subVariant = ResolveRelativeWebUrl(fullHls, ln);
-                                                        int vh = pendingH >= 144 ? pendingH : 720;
-                                                        if (!string.IsNullOrEmpty(subVariant) && !qualityMap.ContainsKey(vh))
-                                                        {
-                                                            qualityMap[vh] = subVariant;
-                                                            parsedMaster = true;
-                                                        }
-                                                        pendingH = 0;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if (!parsedMaster)
-                                        {
-                                            int fh = qMaxArr >= 144 ? qMaxArr : 1080;
-                                            if (!qualityMap.ContainsKey(fh)) qualityMap[fh] = fullHls;
-                                        }
-                                    }
-                                }
-                            }
-                            else if (qHeight >= 144 && vUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !qualityMap.ContainsKey(qHeight))
-                            {
-                                qualityMap[qHeight] = vUrl;
-                            }
-                        }
-                    }
-                }
-                catch { }
-            }
-
-            // 2d. xHamster HLS master playlist (unescape \/ first so H.264 matches ahead of AV1!) & KVS
-            string slashCleanHtml = html.Replace(@"\/", "/");
-            var xhHls = Regex.Match(slashCleanHtml, @"""h264""\s*:\s*\{[^}]*""url""\s*:\s*""([^""]+\.m3u8[^""]*)""", RegexOptions.IgnoreCase);
-            if (!xhHls.Success)
-            {
-                xhHls = Regex.Match(slashCleanHtml, @"https?://[^\s""'<>\\]+_TPL_\.[a-z0-9]+\.mp4\.m3u8[^\s""'<>\\]*", RegexOptions.IgnoreCase);
-            }
-            if (xhHls.Success && !qualityMap.ContainsKey(1080))
-            {
-                string rawXh = xhHls.Groups.Count > 1 && !string.IsNullOrEmpty(xhHls.Groups[1].Value) ? xhHls.Groups[1].Value : xhHls.Value;
-                string resolvedXh = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(rawXh));
-                if (!string.IsNullOrEmpty(resolvedXh)) qualityMap[1080] = resolvedXh;
-            }
-
-            Tuple<string, int>[] kvsKeys = new Tuple<string, int>[]
-            {
-                Tuple.Create("video_alt_url3", 2160),
-                Tuple.Create("video_alt_url2", 1080),
-                Tuple.Create("video_alt_url", 720),
-                Tuple.Create("video_url", 480)
-            };
-            foreach (var kv in kvsKeys)
-            {
-                var km = Regex.Match(html, @"\b" + kv.Item1 + @"\s*:\s*['""]([^'""]+)['""]", RegexOptions.IgnoreCase);
-                if (!km.Success) continue;
-                string rawKvs = UnescapeJsonUrl(km.Groups[1].Value);
-                if (rawKvs.StartsWith("function/0/", StringComparison.OrdinalIgnoreCase))
-                    rawKvs = rawKvs.Substring("function/0/".Length);
-                string resolvedKvs = ResolveRelativeWebUrl(pageUrl, rawKvs);
-                if (string.IsNullOrEmpty(resolvedKvs)) continue;
-                int kh = kv.Item2;
-                var txtM = Regex.Match(html, @"\b" + kv.Item1 + @"_text\s*:\s*['""]([^'""]+)['""]", RegexOptions.IgnoreCase);
-                if (txtM.Success)
-                {
-                    var dm = Regex.Match(txtM.Groups[1].Value, @"(\d{3,4})");
-                    if (dm.Success) int.TryParse(dm.Groups[1].Value, out kh);
-                }
-                if (!qualityMap.ContainsKey(kh)) qualityMap[kh] = resolvedKvs;
-            }
-
-            // 2e. JSON-LD VideoObject + JS player quality objects (including protocol-relative //cdn...)
+            // 1. JSON-LD VideoObject + JS player quality objects (including protocol-relative //cdn...)
             string ldTitle = null;
             string ldThumb = null;
             long ldDurationSec = 0;
@@ -4096,7 +3726,6 @@ namespace WeLoadWindows
             {
                 @"""playAddr""\s*:\s*""([^""]+)""",
                 @"""downloadAddr""\s*:\s*""([^""]+)""",
-                @"__fileurl\s*=\s*['""](https?:[^'""]+)['""]",
                 @"""videoUrl""\s*:\s*""(https?:[^""]+\.(?:mp4|m3u8)[^""]*)""",
                 @"""video_url""\s*:\s*""(https?:[^""]+)""",
                 @"""contentUrl""\s*:\s*""(https?:[^""]+)""",
@@ -4131,7 +3760,7 @@ namespace WeLoadWindows
                 }
             }
 
-            // 6. Embedded <iframe src="..." / data-src="..."> player fallback (1 level deep — HQPorner/mydaddy.cc, tube embeds)
+            // 6. Embedded <iframe src="..." / data-src="..."> player fallback (1 level deep)
             if (qualityMap.Count == 0 && string.IsNullOrEmpty(extractedAudioUrl) && allowIframeRecurse && fetchSubPage != null)
             {
                 int tried = 0;
@@ -4140,7 +3769,7 @@ namespace WeLoadWindows
                     string iframeUrl = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(im.Groups[1].Value));
                     if (string.IsNullOrEmpty(iframeUrl)) continue;
                     string lowIf = iframeUrl.ToLowerInvariant();
-                    if (lowIf.Contains("googletagmanager") || lowIf.Contains("doubleclick") || lowIf.Contains("exoclick") || lowIf.Contains("juicyads") || lowIf.Contains("/ads")) continue;
+                    if (lowIf.Contains("googletagmanager") || lowIf.Contains("doubleclick") || lowIf.Contains("/ads")) continue;
                     tried++;
                     if (tried > 4) break;
                     string iframeHtml = fetchSubPage(iframeUrl);
@@ -4169,16 +3798,6 @@ namespace WeLoadWindows
             if (string.IsNullOrWhiteSpace(title)) title = ldTitle;
             if (string.IsNullOrWhiteSpace(title))
             {
-                var vt = Regex.Match(html, @"setVideoTitle\(\s*['""]([^'""]+)['""]\s*\)");
-                if (vt.Success) title = vt.Groups[1].Value;
-            }
-            if (string.IsNullOrWhiteSpace(title))
-            {
-                var sf = Regex.Match(html, @"""sf_name""\s*:\s*""([^""]+)""");
-                if (sf.Success) title = UnescapeJsonUrl(sf.Groups[1].Value);
-            }
-            if (string.IsNullOrWhiteSpace(title))
-            {
                 var tt = Regex.Match(html, @"<title[^>]*>([^<]+)</title>", RegexOptions.IgnoreCase);
                 if (tt.Success) title = tt.Groups[1].Value;
             }
@@ -4186,11 +3805,6 @@ namespace WeLoadWindows
             title = WebUtility.HtmlDecode(Regex.Replace(title, @"\s+", " ").Trim());
 
             string thumb = ExtractHtmlMeta(html, "og:image") ?? ldThumb;
-            if (string.IsNullOrWhiteSpace(thumb))
-            {
-                var thm = Regex.Match(html, @"setThumbUrl169\(\s*['""]([^'""]+)['""]\s*\)");
-                if (thm.Success) thumb = thm.Groups[1].Value;
-            }
 
             return new MediaMetadata
             {
@@ -4714,10 +4328,10 @@ namespace WeLoadWindows
         internal static string BuildDuckDuckGoSearchUrl(string query)
         {
             string q = (query ?? "").Trim();
-            if (string.IsNullOrEmpty(q)) return "https://duckduckgo.com/?kp=-2";
+            if (string.IsNullOrEmpty(q)) return "https://duckduckgo.com/";
             if (q.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || q.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 return q;
-            return "https://duckduckgo.com/?q=" + Uri.EscapeDataString(q) + "&kp=-2";
+            return "https://duckduckgo.com/?q=" + Uri.EscapeDataString(q);
         }
 
         private static void OpenUrlInBrowserSafe(string url)
