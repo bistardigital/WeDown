@@ -695,6 +695,7 @@ namespace WeLoadWindows
         private Button btnCopyLinkSelected;
         private Button btnPauseResumeSelected;
         private Button btnCancelSelected;
+        private Button btnClearCompletedQueue;
         private Button btnOpenSelectedFile;
         private Button btnOpenSelectedFolder;
 
@@ -1630,9 +1631,17 @@ namespace WeLoadWindows
             btnCancelSelected.Click += (s, e) => CancelSelectedQueueItem();
             pnlQueueBottom.Controls.Add(btnCancelSelected);
 
+            btnClearCompletedQueue = CreateStyledButton("🧹 Clear Done", Color.FromArgb(62, 66, 86), 102, 32);
+            btnClearCompletedQueue.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnClearCompletedQueue.Font = new Font("Segoe UI Semibold", 8.5f);
+            btnClearCompletedQueue.Click += (s, e) => ClearCompletedQueueItems();
+            pnlQueueBottom.Controls.Add(btnClearCompletedQueue);
+
             Action layoutQueueButtons = () =>
             {
                 int right = pnlQueueBottom.ClientSize.Width - 4;
+                btnClearCompletedQueue.Location = new Point(right - btnClearCompletedQueue.Width, 8);
+                right = btnClearCompletedQueue.Left - 5;
                 btnCancelSelected.Location = new Point(right - btnCancelSelected.Width, 8);
                 right = btnCancelSelected.Left - 5;
                 btnPauseResumeSelected.Location = new Point(right - btnPauseResumeSelected.Width, 8);
@@ -1675,8 +1684,13 @@ namespace WeLoadWindows
             queueMenu.Items.Add("📂 Show in Folder", null, (s, e) => OpenSelectedQueueFolder());
             queueMenu.Items.Add(new ToolStripSeparator());
             queueMenu.Items.Add("🔄 Retry Download Now", null, (s, e) => RetryOrDownloadSelectedQueueItem());
+            queueMenu.Items.Add("🔄 Retry All Failed", null, (s, e) => RetryAllFailedQueueItems());
             queueMenu.Items.Add("🔗 Load Link in Search Box (Choose Quality)", null, (s, e) => LoadSelectedQueueLinkToHome());
             queueMenu.Items.Add("⏸ Pause / ▶ Resume", null, (s, e) => TogglePauseResumeSelectedQueueItem());
+            queueMenu.Items.Add(new ToolStripSeparator());
+            queueMenu.Items.Add("▲ Move Up", null, (s, e) => MoveSelectedQueueItem(-1));
+            queueMenu.Items.Add("▼ Move Down", null, (s, e) => MoveSelectedQueueItem(1));
+            queueMenu.Items.Add("🧹 Clear Completed / Canceled", null, (s, e) => ClearCompletedQueueItems());
             queueMenu.Items.Add(new ToolStripSeparator());
             queueMenu.Items.Add("✏️ Rename File / Title", null, (s, e) => RenameSelectedQueueItem());
             queueMenu.Items.Add("🌐 Open Video Page in Browser", null, (s, e) => OpenSelectedQueueInBrowser());
@@ -1684,6 +1698,7 @@ namespace WeLoadWindows
             queueMenu.Items.Add("🔗 Copy Link", null, (s, e) => CopySelectedQueueLink());
             queueMenu.Items.Add(new ToolStripSeparator());
             queueMenu.Items.Add("✖ Cancel", null, (s, e) => CancelSelectedQueueItem());
+            queueMenu.Items.Add("🗑 Remove from Queue", null, (s, e) => RemoveSelectedQueueItem());
             lvQueue.ContextMenuStrip = queueMenu;
 
             tabQueue.Controls.Add(lvQueue);
@@ -4013,6 +4028,83 @@ namespace WeLoadWindows
             job.Paused = false;
             KillProcessTree(job.RunningProcess);
             UpdateJobUi(job, I18n.T("status_canceled"), 0f, "-", "-");
+            SaveJobs();
+        }
+
+        private void ClearCompletedQueueItems()
+        {
+            jobs.RemoveAll(j => j.Finished || j.Canceled);
+            if (lvQueue != null)
+            {
+                lvQueue.BeginUpdate();
+                for (int i = lvQueue.Items.Count - 1; i >= 0; i--)
+                {
+                    var j = lvQueue.Items[i].Tag as DownloadJob;
+                    if (j != null && (j.Finished || j.Canceled))
+                    {
+                        lvQueue.Items.RemoveAt(i);
+                    }
+                }
+                lvQueue.EndUpdate();
+            }
+            SaveJobs();
+        }
+
+        private void RemoveSelectedQueueItem()
+        {
+            if (lvQueue.SelectedItems.Count == 0) return;
+            var lvi = lvQueue.SelectedItems[0];
+            var job = lvi.Tag as DownloadJob;
+            if (job != null)
+            {
+                job.Canceled = true;
+                KillProcessTree(job.RunningProcess);
+                jobs.Remove(job);
+            }
+            lvQueue.Items.Remove(lvi);
+            SaveJobs();
+        }
+
+        private void MoveSelectedQueueItem(int delta)
+        {
+            if (lvQueue.SelectedItems.Count == 0) return;
+            int idx = lvQueue.SelectedItems[0].Index;
+            int targetIdx = idx + delta;
+            if (targetIdx < 0 || targetIdx >= lvQueue.Items.Count) return;
+
+            var lvi = lvQueue.Items[idx];
+            var job = lvi.Tag as DownloadJob;
+            lvQueue.BeginUpdate();
+            lvQueue.Items.RemoveAt(idx);
+            lvQueue.Items.Insert(targetIdx, lvi);
+            lvi.Selected = true;
+            lvi.Focused = true;
+            lvQueue.EndUpdate();
+
+            if (job != null)
+            {
+                int jobIdx = jobs.IndexOf(job);
+                int jobTarget = jobIdx + delta;
+                if (jobIdx >= 0 && jobTarget >= 0 && jobTarget < jobs.Count)
+                {
+                    jobs.RemoveAt(jobIdx);
+                    jobs.Insert(jobTarget, job);
+                }
+            }
+            SaveJobs();
+        }
+
+        private void RetryAllFailedQueueItems()
+        {
+            foreach (var job in jobs.Where(j => j.Failed || j.Canceled).ToList())
+            {
+                job.Finished = false;
+                job.Paused = false;
+                job.Canceled = false;
+                job.Failed = false;
+                UpdateJobUi(job, I18n.T("status_starting"), Math.Max(1f, job.Progress), "-", "-");
+                var t = RunDownloadJobAsync(job);
+            }
             SaveJobs();
         }
 

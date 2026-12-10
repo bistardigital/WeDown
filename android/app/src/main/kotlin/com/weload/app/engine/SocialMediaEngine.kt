@@ -539,7 +539,21 @@ object SocialMediaEngine {
           runCatching { extractBandcamp(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Bandcamp") }
         "open.spotify.com" in u ->
           runCatching { extractSpotify(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Spotify") }
-        else -> extractGenericHtml(cleanUrl, hostDisplayName(cleanUrl))
+        else -> {
+          val cleanPath = u.substringBefore("?").substringBefore("#")
+          val isDirectFile = cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m3u8") ||
+            cleanPath.endsWith(".webm") || cleanPath.endsWith(".mov") || cleanPath.endsWith(".mkv")
+          val webFirst = if (ctx != null && !isAudioPlatformOrFileUrl(cleanUrl) && !isDirectFile) {
+            WebViewExtractorEngine.extractVideoInfoBlocking(ctx, cleanUrl)
+          } else {
+            null
+          }
+          if (webFirst != null && webFirst.variants.isNotEmpty()) {
+            fromWebViewVideo(webFirst)
+          } else {
+            extractGenericHtml(cleanUrl, hostDisplayName(cleanUrl))
+          }
+        }
       }
       return httpExtracted
     } catch (httpErr: Throwable) {

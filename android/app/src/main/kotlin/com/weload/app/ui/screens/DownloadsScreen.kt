@@ -245,18 +245,46 @@ fun DownloadsScreen(
       return
     }
 
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    var sortMode by remember { mutableIntStateOf(0) }
+    Row(
+      Modifier
+        .fillMaxWidth()
+        .horizontalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp, vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
       val active = tasks.count { it.isActive }
       Text(
         if (active > 0) "${S.t("active_count", lang)}: $active / ${S.t("total_count", lang)}: ${tasks.size}"
         else "${S.t("total_count", lang)}: ${tasks.size}",
         style = MaterialTheme.typography.titleSmall,
-        modifier = Modifier.weight(1f),
       )
+      Spacer(Modifier.width(4.dp))
+      TextButton(
+        onClick = {
+          DownloadManager.sortTasks(sortMode)
+          sortMode = (sortMode + 1) % 3
+        },
+      ) {
+        val sortLabel = when (sortMode) {
+          0 -> if (lang == "bn") "↕ সক্রিয় আগে" else "↕ Active First"
+          1 -> if (lang == "bn") "↕ নাম (A-Z)" else "↕ Name A-Z"
+          else -> if (lang == "bn") "↕ ব্যর্থ আগে" else "↕ Failed First"
+        }
+        Text(sortLabel)
+      }
+      if (failedCount > 0) {
+        TextButton(onClick = DownloadManager::retryAllFailed) {
+          Text(if (lang == "bn") "↻ সব রিট্রাই" else "↻ Retry Failed")
+        }
+      }
       if (active > 0 || tasks.any { it.status == TaskStatus.PAUSED }) {
         TextButton(onClick = DownloadManager::cancelAll) { Text(S.t("cancel_all", lang)) }
       }
-      TextButton(onClick = DownloadManager::clearFinished) { Text(S.t("clear_done", lang)) }
+      if (savedCount > 0 || tasks.any { it.status == TaskStatus.CANCELED }) {
+        TextButton(onClick = DownloadManager::clearFinished) { Text(S.t("clear_done", lang)) }
+      }
     }
 
     LazyColumn(
@@ -357,6 +385,7 @@ private fun TaskCard(
             }
             TaskStatus.DONE -> {
               IconButton(onClick = onOpen) { Icon(Icons.Default.PlayArrow, "Open") }
+              IconButton(onClick = { DownloadManager.remove(task.id) }) { Icon(Icons.Default.Delete, "Remove") }
             }
             TaskStatus.FAILED, TaskStatus.CANCELED -> {
               IconButton(onClick = { DownloadManager.retry(task.id) }) { Icon(Icons.Default.Refresh, "Retry") }
@@ -382,6 +411,14 @@ private fun TaskCard(
               DropdownMenuItem(
                 text = { Text(S.t("menu_redownload", lang)) },
                 onClick = { menuExpanded = false; onDownloadFromLink() },
+              )
+              DropdownMenuItem(
+                text = { Text(if (lang == "bn") "↑ উপরে নিন (Move Up)" else "↑ Move Up") },
+                onClick = { menuExpanded = false; DownloadManager.moveTaskUp(task.id) },
+              )
+              DropdownMenuItem(
+                text = { Text(if (lang == "bn") "↓ নিচে নিন (Move Down)" else "↓ Move Down") },
+                onClick = { menuExpanded = false; DownloadManager.moveTaskDown(task.id) },
               )
               DropdownMenuItem(
                 text = { Text(S.t("menu_rename", lang)) },

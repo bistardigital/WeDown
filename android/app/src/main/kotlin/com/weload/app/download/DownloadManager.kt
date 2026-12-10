@@ -415,6 +415,69 @@ object DownloadManager {
     persistTasks()
   }
 
+  @Synchronized
+  fun retryAllFailed() {
+    val failedIds = _tasks.value.filter { it.status == TaskStatus.FAILED || it.status == TaskStatus.CANCELED }.map { it.id }
+    failedIds.forEach { retry(it) }
+  }
+
+  @Synchronized
+  fun moveTaskUp(id: String) {
+    _tasks.update { list ->
+      val idx = list.indexOfFirst { it.id == id }
+      if (idx <= 0) return@update list
+      val mutable = list.toMutableList()
+      val item = mutable.removeAt(idx)
+      mutable.add(idx - 1, item)
+      mutable
+    }
+    persistTasks()
+  }
+
+  @Synchronized
+  fun moveTaskDown(id: String) {
+    _tasks.update { list ->
+      val idx = list.indexOfFirst { it.id == id }
+      if (idx < 0 || idx >= list.lastIndex) return@update list
+      val mutable = list.toMutableList()
+      val item = mutable.removeAt(idx)
+      mutable.add(idx + 1, item)
+      mutable
+    }
+    persistTasks()
+  }
+
+  /** mode: 0 = Active/Queued first, 1 = Name A-Z, 2 = Failed/Paused first */
+  @Synchronized
+  fun sortTasks(mode: Int) {
+    _tasks.update { list ->
+      when (mode) {
+        0 -> list.sortedBy {
+          when (it.status) {
+            TaskStatus.RUNNING -> 0
+            TaskStatus.QUEUED -> 1
+            TaskStatus.PAUSED -> 2
+            TaskStatus.FAILED -> 3
+            TaskStatus.DONE -> 4
+            TaskStatus.CANCELED -> 5
+          }
+        }
+        1 -> list.sortedBy { it.title.lowercase() }
+        else -> list.sortedBy {
+          when (it.status) {
+            TaskStatus.FAILED -> 0
+            TaskStatus.PAUSED -> 1
+            TaskStatus.RUNNING -> 2
+            TaskStatus.QUEUED -> 3
+            TaskStatus.DONE -> 4
+            TaskStatus.CANCELED -> 5
+          }
+        }
+      }
+    }
+    persistTasks()
+  }
+
   private fun bumpGeneration(id: String): Long =
     taskGeneration.getOrPut(id) { AtomicLong(0L) }.incrementAndGet()
 
