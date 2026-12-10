@@ -1,6 +1,7 @@
 package com.weload.app
 
 import com.weload.app.browser.BrowserTabManager
+import com.weload.app.data.AppUpdater
 import com.weload.app.download.DownloadManager
 import com.weload.app.download.TaskStatus
 import com.weload.app.engine.AudioFormat
@@ -519,5 +520,16 @@ class QaReliabilityTest {
     assertEquals(null, queuedYt.options.directStreamUrl)
     assertEquals(720, queuedYt.options.videoHeight)
     DownloadManager.remove(queuedYt.id)
+
+    // 6. GitHub In-App Updater semantic version comparison & release JSON parsing
+    assertTrue(AppUpdater.isNewerVersion("v1.6.4", "1.6.3"))
+    assertTrue(AppUpdater.isNewerVersion("2.0.0", "1.6.4"))
+    assertFalse(AppUpdater.isNewerVersion("v1.6.4", "1.6.4"))
+    assertFalse(AppUpdater.isNewerVersion("v1.5.0", "1.6.4"))
+    val parsedRel = AppUpdater.parseReleaseJson(
+      """{"tag_name":"v1.6.4","name":"WeLoad v1.6.4","body":"Notes","html_url":"https://github.com/bistardigital/WeDown/releases/tag/v1.6.4","assets":[{"name":"WeLoad-v1.6.4.apk","size":15000000,"browser_download_url":"https://github.com/bistardigital/WeDown/releases/download/v1.6.4/WeLoad-v1.6.4.apk"}]}"""
+    )
+    assertEquals("1.6.4", parsedRel.version)
+    assertEquals("https://github.com/bistardigital/WeDown/releases/download/v1.6.4/WeLoad-v1.6.4.apk", parsedRel.apkDownloadUrl)
   }
 }
