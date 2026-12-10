@@ -2543,13 +2543,14 @@ namespace WeLoadWindows
 
                 if (firstEx != null)
                 {
-                    // Auto-retry with installed browser cookies & generic access cookie header on non-YouTube sites
+                    // Auto-retry with installed browser cookies (or generic cookie header when not using browser cookies)
                     if (!token.IsCancellationRequested && (useCookies || platform != SocialPlatform.YouTube))
                     {
-                        string fallbackCookieArg = useCookies ? "" : ("--cookies-from-browser " + browserName);
-                        string genericCookieHeader = "--add-header \"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; age_pass=1; platform=pc\"";
-                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} {2} \"{3}\"",
-                            single ? "--no-playlist" : "", fallbackCookieArg, genericCookieHeader, url);
+                        string fallbackExtraArg = useCookies
+                            ? "--add-header \"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; age_pass=1; platform=pc\""
+                            : ("--cookies-from-browser " + browserName);
+                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} \"{2}\"",
+                            single ? "--no-playlist" : "", fallbackExtraArg, url);
                         try
                         {
                             jsonOut = await Task.Run(() => RunCommandCaptureStdout(YtDlpPath, fallbackArgs, token), token);
@@ -3272,7 +3273,7 @@ namespace WeLoadWindows
                 args.Add("--user-agent");
                 args.Add("\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36\"");
             }
-            else if (job.Platform == SocialPlatform.TikTokOrOther)
+            else if (job.Platform == SocialPlatform.TikTokOrOther && !(useCookies && !string.IsNullOrEmpty(job.BrowserCookies)))
             {
                 args.Add("--add-header");
                 args.Add("\"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; age_pass=1; platform=pc\"");
@@ -4723,46 +4724,30 @@ namespace WeLoadWindows
                 Directory.CreateDirectory(tempProfile);
                 try
                 {
-                    Func<int, string> runDump = budgetMs =>
+                    var psi = new ProcessStartInfo
                     {
-                        var psi = new ProcessStartInfo
-                        {
-                            FileName = browserExe,
-                            Arguments = string.Format(
-                                "--headless=new --disable-gpu --no-first-run --no-default-browser-check --mute-audio --user-agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36\" --virtual-time-budget={0} --user-data-dir=\"{1}\" --dump-dom \"{2}\"",
-                                budgetMs, tempProfile, pageUrl),
-                            UseShellExecute = false,
-                            RedirectStandardOutput = true,
-                            RedirectStandardError = true,
-                            CreateNoWindow = true,
-                            StandardOutputEncoding = Encoding.UTF8
-                        };
-                        using (var p = Process.Start(psi))
-                        {
-                            var sb = new StringBuilder();
-                            p.OutputDataReceived += (s, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
-                            p.BeginOutputReadLine();
-                            if (!p.WaitForExit(18000))
-                            {
-                                KillProcessTree(p);
-                            }
-                            return sb.ToString();
-                        }
+                        FileName = browserExe,
+                        Arguments = string.Format(
+                            "--headless=new --disable-gpu --no-first-run --no-default-browser-check --mute-audio --virtual-time-budget=4500 --user-data-dir=\"{0}\" --dump-dom \"{1}\"",
+                            tempProfile, pageUrl),
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        CreateNoWindow = true,
+                        StandardOutputEncoding = Encoding.UTF8
                     };
-
-                    string dom = runDump(7000);
-                    // If the first pass hit a JS cookie challenge (e.g., RNKEY / document.cookie reload), run a 2nd pass reusing the same profile cookies
-                    bool looksLikeChallenge = string.IsNullOrWhiteSpace(dom) ||
-                        (dom.IndexOf("mediaDefinitions", StringComparison.OrdinalIgnoreCase) < 0 &&
-                         dom.IndexOf("<video", StringComparison.OrdinalIgnoreCase) < 0 &&
-                         (dom.Length < 12000 || dom.IndexOf("document.cookie", StringComparison.OrdinalIgnoreCase) >= 0 || dom.IndexOf("RNKEY", StringComparison.OrdinalIgnoreCase) >= 0));
-                    if (looksLikeChallenge)
+                    using (var p = Process.Start(psi))
                     {
-                        string dom2 = runDump(9000);
-                        if (!string.IsNullOrWhiteSpace(dom2) && dom2.Length >= (dom ?? "").Length)
-                            dom = dom2;
+                        var sb = new StringBuilder();
+                        p.OutputDataReceived += (s, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
+                        p.BeginOutputReadLine();
+                        if (!p.WaitForExit(14000))
+                        {
+                            KillProcessTree(p);
+                        }
+                        string dom = sb.ToString();
+                        return dom.Length > 128 ? dom : null;
                     }
-                    return !string.IsNullOrWhiteSpace(dom) && dom.Length > 128 ? dom : null;
                 }
                 finally
                 {
