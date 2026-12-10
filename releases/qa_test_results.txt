@@ -1,0 +1,10 @@
+PASS: TestUrlExtractionAndNormalization
+PASS: TestPlatformDetectionAcrossSocialSites
+PASS: TestAtomicDoubleClickMediaConsumption
+PASS: TestPauseResumeAndStaleGenerationIsolation
+PASS: TestFailedLinkSavingAndRenameFileOnDisk
+PASS: TestUniversalHtml5JsonLdAndWebVideoExtraction
+PASS: TestYouTubeMusicAndBestAudioExtraction
+PASS: TestPlaylistAndMusicCoverSupport
+PASS: TestBatchLinksTrackNumberingAndSpotifyCover
+PASS: TestWeLoadMultiLinkQueueAndUninstallerIntegrity
