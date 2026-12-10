@@ -371,6 +371,17 @@ namespace WeLoadWindows
                     AssertTrue(uninstallBat.Contains("Start Menu\\Programs\\WeLoad"), "Uninstall.bat must remove Start Menu WeLoad folder");
                     AssertTrue(uninstallBat.Contains(@"Uninstall\WeLoad"), "Uninstall.bat must delete HKCU Uninstall\\WeLoad registry key");
                     AssertTrue(!uninstallBat.Contains("YT Downloader"), "Uninstall.bat must not contain legacy YT Downloader paths");
+
+                    // 4. Verify Netscape cookies.txt parser (session + HttpOnly cookies) & yt-dlp --cookies arg builder
+                    string testCookieFile = Path.Combine(tempQaData, "cookies.txt");
+                    File.WriteAllText(testCookieFile,
+                        "# Netscape HTTP Cookie File\r\n" +
+                        ".example.com\tTRUE\t/\tTRUE\t0\tSESSION_KEY\tabc123xyz\r\n" +
+                        "#HttpOnly_.example.com\tTRUE\t/\tFALSE\t1999999999\tAUTH_TOKEN\ttok_987\r\n");
+                    var jar = new System.Net.CookieContainer();
+                    int loadedCookies = MainForm.LoadNetscapeCookiesTxtIntoJar(testCookieFile, jar);
+                    AssertEqual(2, loadedCookies, "Netscape cookies.txt parser must load both session and HttpOnly cookies");
+                    AssertEqual("--cookies \"" + testCookieFile + "\"", MainForm.BuildYtDlpCookieArgString("file:" + testCookieFile), "file: cookieSpec builds --cookies argument");
                 }
             }
             finally

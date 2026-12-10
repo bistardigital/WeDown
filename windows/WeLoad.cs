@@ -5,7 +5,6 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net;
-using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -13,8 +12,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 
 namespace WeLoadWindows
 {
@@ -23,20 +20,11 @@ namespace WeLoadWindows
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
 
-        private static bool nativeLoaderConfigured = false;
-        private static readonly object loaderLock = new object();
-
         [STAThread]
         public static void Main(string[] args)
         {
-            AppDomain.CurrentDomain.AssemblyResolve += ResolveEmbeddedAssembly;
             try { SetProcessDPIAware(); } catch { }
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-            RunApp(args);
-        }
-
-        private static void RunApp(string[] args)
-        {
             if (args != null && args.Any(a => string.Equals(a, "--qa-test", StringComparison.OrdinalIgnoreCase)))
             {
                 Environment.Exit(QaTests.RunAllTests());
@@ -45,81 +33,6 @@ namespace WeLoadWindows
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
-        }
-
-        private static Assembly ResolveEmbeddedAssembly(object sender, ResolveEventArgs args)
-        {
-            try
-            {
-                string simpleName = new AssemblyName(args.Name).Name;
-                string binCandidate = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bin", simpleName + ".dll");
-                if (File.Exists(binCandidate))
-                {
-                    return Assembly.LoadFrom(binCandidate);
-                }
-                string resName = "WeLoadWindows." + simpleName + ".dll";
-                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resName))
-                {
-                    if (s == null) return null;
-                    byte[] raw = new byte[s.Length];
-                    int read = 0;
-                    while (read < raw.Length)
-                    {
-                        int n = s.Read(raw, read, raw.Length - read);
-                        if (n <= 0) break;
-                        read += n;
-                    }
-                    return Assembly.Load(raw);
-                }
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        internal static void EnsureWebView2NativeLoader()
-        {
-            lock (loaderLock)
-            {
-                if (nativeLoaderConfigured) return;
-                try
-                {
-                    string binDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bin");
-                    string binLoader = Path.Combine(binDir, "WebView2Loader.dll");
-                    if (File.Exists(binLoader))
-                    {
-                        CoreWebView2Environment.SetLoaderDllFolderPath(binDir);
-                        nativeLoaderConfigured = true;
-                        return;
-                    }
-
-                    string extractDir = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "WeLoad", "wv2_native_158");
-                    Directory.CreateDirectory(extractDir);
-                    string targetDll = Path.Combine(extractDir, "WebView2Loader.dll");
-                    if (!File.Exists(targetDll))
-                    {
-                        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("WeLoadWindows.WebView2Loader.dll"))
-                        {
-                            if (s != null)
-                            {
-                                using (FileStream fs = new FileStream(targetDll, FileMode.Create, FileAccess.Write))
-                                {
-                                    s.CopyTo(fs);
-                                }
-                            }
-                        }
-                    }
-                    if (File.Exists(targetDll))
-                    {
-                        CoreWebView2Environment.SetLoaderDllFolderPath(extractDir);
-                        nativeLoaderConfigured = true;
-                    }
-                }
-                catch { }
-            }
         }
     }
 
@@ -583,8 +496,6 @@ namespace WeLoadWindows
         public List<int> VideoHeights { get; set; }
         public Dictionary<int, string> StreamByHeight { get; set; }
         public List<PlaylistEntryItem> Entries { get; set; }
-        public string CookieFilePath { get; set; }
-        public string CustomUserAgent { get; set; }
 
         public MediaMetadata()
         {
@@ -610,8 +521,6 @@ namespace WeLoadWindows
         public int? VideoHeight { get; set; }
         public string OutputDir { get; set; }
         public string BrowserCookies { get; set; }
-        public string CookieFilePath { get; set; }
-        public string CustomUserAgent { get; set; }
         public string Status { get; set; }
         public float Progress { get; set; }
         public string Speed { get; set; }
@@ -734,7 +643,6 @@ namespace WeLoadWindows
         private string lastAutoCheckedInputUrl = "";
         private Label lblUrlPrompt;
         private TextBox txtUrl;
-        private Button btnBuiltInBrowser;
         private Button btnDuckDuckGo;
         private Button btnFetch;
         private Button btnPaste;
@@ -742,6 +650,11 @@ namespace WeLoadWindows
         private CheckBox chkAllowMixPlaylist;
         private CheckBox chkUseBrowserCookies;
         private ComboBox cmbCookieBrowser;
+        private Button btnBrowseCookiesTxt;
+        private ToolTip uiToolTip;
+        private string CookieSettingsFilePath;
+        private string customCookiesTxtPath;
+        private bool suppressCookieComboEvent = false;
 
         // Media Preview Card
         private Panel pnlMediaCard;
@@ -820,9 +733,6 @@ namespace WeLoadWindows
         private MediaMetadata currentMedia;
         private AdConfig adConfig = new AdConfig();
         private bool sponsorOpenedThisSession = false;
-        private BuiltInBrowserForm activeBrowserForm = null;
-        private readonly List<string> ephemeralCookieFiles = new List<string>();
-        private readonly HashSet<string> autoBrowserPromptedUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly List<DownloadJob> jobs = new List<DownloadJob>();
         private readonly List<HistoryRecord> history = new List<HistoryRecord>();
         private readonly SemaphoreSlim downloadLock = new SemaphoreSlim(2, 2);
@@ -846,6 +756,7 @@ namespace WeLoadWindows
             SavedJobsFilePath = Path.Combine(DataDir, "saved_jobs_v21.json");
             AdConfigFilePath = Path.Combine(DataDir, "ad_config.json");
             LangConfigFilePath = Path.Combine(DataDir, "language.cfg");
+            CookieSettingsFilePath = Path.Combine(DataDir, "cookie_settings.cfg");
 
             string userDownloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
             DownloadFolder = Path.Combine(userDownloads, "WeLoad");
@@ -854,6 +765,7 @@ namespace WeLoadWindows
             LoadLanguageSetting();
             LoadAdConfig();
             InitializeUi();
+            LoadCookieSettings();
             ApplyLanguageToUi();
             LoadHistory();
             LoadSavedJobs();
@@ -938,6 +850,225 @@ namespace WeLoadWindows
             I18n.CurrentLang = code;
             try { File.WriteAllText(LangConfigFilePath, code, Encoding.UTF8); } catch { }
             try { File.WriteAllText(Path.Combine(AppDir, "language.cfg"), code, Encoding.UTF8); } catch { }
+        }
+
+        private void LoadCookieSettings()
+        {
+            suppressCookieComboEvent = true;
+            try
+            {
+                if (!string.IsNullOrEmpty(CookieSettingsFilePath) && File.Exists(CookieSettingsFilePath))
+                {
+                    string[] lines = File.ReadAllLines(CookieSettingsFilePath, Encoding.UTF8);
+                    if (lines.Length >= 1 && chkUseBrowserCookies != null)
+                        chkUseBrowserCookies.Checked = lines[0].Trim() == "1";
+                    if (lines.Length >= 2 && cmbCookieBrowser != null)
+                    {
+                        string mode = lines[1].Trim();
+                        for (int i = 0; i < cmbCookieBrowser.Items.Count; i++)
+                        {
+                            if (string.Equals(cmbCookieBrowser.Items[i].ToString(), mode, StringComparison.OrdinalIgnoreCase))
+                            {
+                                cmbCookieBrowser.SelectedIndex = i;
+                                break;
+                            }
+                        }
+                    }
+                    if (lines.Length >= 3 && !string.IsNullOrWhiteSpace(lines[2]))
+                        customCookiesTxtPath = lines[2].Trim();
+                }
+                else if (!string.IsNullOrEmpty(ResolveCookiesTxtFilePath()))
+                {
+                    if (cmbCookieBrowser != null) cmbCookieBrowser.SelectedIndex = 0;
+                }
+            }
+            catch { }
+            finally
+            {
+                suppressCookieComboEvent = false;
+                RefreshCookiesTxtButtonUi();
+            }
+        }
+
+        private void SaveCookieSettings()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(CookieSettingsFilePath)) return;
+                string enabled = (chkUseBrowserCookies != null && chkUseBrowserCookies.Checked) ? "1" : "0";
+                string mode = (cmbCookieBrowser != null && cmbCookieBrowser.SelectedItem != null)
+                    ? cmbCookieBrowser.SelectedItem.ToString()
+                    : "edge";
+                File.WriteAllLines(CookieSettingsFilePath, new string[] { enabled, mode, customCookiesTxtPath ?? "" }, Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        private void RefreshCookiesTxtButtonUi()
+        {
+            if (btnBrowseCookiesTxt == null) return;
+            string resolved = ResolveCookiesTxtFilePath();
+            bool hasFile = !string.IsNullOrEmpty(resolved) && File.Exists(resolved);
+            btnBrowseCookiesTxt.Text = hasFile ? "✓ cookies.txt" : "📂 cookies.txt";
+            btnBrowseCookiesTxt.BackColor = hasFile ? Color.FromArgb(38, 134, 82) : Color.FromArgb(46, 118, 185);
+            if (uiToolTip != null)
+            {
+                uiToolTip.SetToolTip(btnBrowseCookiesTxt, hasFile
+                    ? ("Active cookies.txt: " + resolved + " (click to replace)")
+                    : "Import Netscape cookies.txt exported from your browser");
+            }
+        }
+
+        private void PromptSelectCookiesTxtFile()
+        {
+            try
+            {
+                string startDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+                if (!string.IsNullOrWhiteSpace(customCookiesTxtPath))
+                {
+                    try
+                    {
+                        string prevDir = Path.GetDirectoryName(customCookiesTxtPath);
+                        if (!string.IsNullOrEmpty(prevDir) && Directory.Exists(prevDir)) startDir = prevDir;
+                    }
+                    catch { }
+                }
+                using (var dlg = new OpenFileDialog())
+                {
+                    dlg.Title = "Select Netscape cookies.txt file exported from your browser";
+                    dlg.Filter = "Cookies File (*.txt)|*.txt|All Files (*.*)|*.*";
+                    if (Directory.Exists(startDir)) dlg.InitialDirectory = startDir;
+                    if (dlg.ShowDialog(this) == DialogResult.OK && File.Exists(dlg.FileName))
+                    {
+                        customCookiesTxtPath = dlg.FileName;
+                        try
+                        {
+                            File.Copy(dlg.FileName, Path.Combine(DataDir, "cookies.txt"), true);
+                        }
+                        catch { }
+                        suppressCookieComboEvent = true;
+                        try
+                        {
+                            if (chkUseBrowserCookies != null) chkUseBrowserCookies.Checked = true;
+                            if (cmbCookieBrowser != null) cmbCookieBrowser.SelectedIndex = 0; // "cookies.txt"
+                        }
+                        finally
+                        {
+                            suppressCookieComboEvent = false;
+                        }
+                        SaveCookieSettings();
+                        RefreshCookiesTxtButtonUi();
+                    }
+                }
+            }
+            catch { }
+        }
+
+        internal string ResolveCookiesTxtFilePath()
+        {
+            try
+            {
+                string dataCopy = !string.IsNullOrEmpty(DataDir) ? Path.Combine(DataDir, "cookies.txt") : null;
+                if (!string.IsNullOrWhiteSpace(customCookiesTxtPath) && File.Exists(customCookiesTxtPath))
+                {
+                    if (!string.IsNullOrEmpty(dataCopy) && File.Exists(dataCopy))
+                    {
+                        return File.GetLastWriteTimeUtc(customCookiesTxtPath) >= File.GetLastWriteTimeUtc(dataCopy)
+                            ? customCookiesTxtPath
+                            : dataCopy;
+                    }
+                    return customCookiesTxtPath;
+                }
+                if (!string.IsNullOrEmpty(dataCopy) && File.Exists(dataCopy)) return dataCopy;
+                string appCopy = !string.IsNullOrEmpty(AppDir) ? Path.Combine(AppDir, "cookies.txt") : null;
+                if (!string.IsNullOrEmpty(appCopy) && File.Exists(appCopy)) return appCopy;
+                string dlCopy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "cookies.txt");
+                if (File.Exists(dlCopy)) return dlCopy;
+            }
+            catch { }
+            return null;
+        }
+
+        internal string GetActiveCookieSpec(bool promptIfMissing)
+        {
+            if (chkUseBrowserCookies == null || !chkUseBrowserCookies.Checked) return null;
+            string sel = (cmbCookieBrowser != null && cmbCookieBrowser.SelectedItem != null)
+                ? cmbCookieBrowser.SelectedItem.ToString()
+                : "edge";
+            if (string.Equals(sel, "cookies.txt", StringComparison.OrdinalIgnoreCase))
+            {
+                string path = ResolveCookiesTxtFilePath();
+                if (string.IsNullOrEmpty(path) && promptIfMissing)
+                {
+                    SafeUiInvoke(() => PromptSelectCookiesTxtFile());
+                    path = ResolveCookiesTxtFilePath();
+                }
+                return !string.IsNullOrEmpty(path) ? ("file:" + path) : null;
+            }
+            return sel;
+        }
+
+        internal static string BuildYtDlpCookieArgString(string cookieSpec)
+        {
+            if (string.IsNullOrWhiteSpace(cookieSpec)) return "";
+            if (cookieSpec.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            {
+                string fp = cookieSpec.Substring(5);
+                return File.Exists(fp) ? string.Format("--cookies \"{0}\"", fp) : "";
+            }
+            return "--cookies-from-browser " + cookieSpec;
+        }
+
+        internal static int LoadNetscapeCookiesTxtIntoJar(string filePath, CookieContainer jar)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || jar == null || !File.Exists(filePath)) return 0;
+            int loaded = 0;
+            try
+            {
+                foreach (string rawLine in File.ReadAllLines(filePath, Encoding.UTF8))
+                {
+                    string line = (rawLine ?? "").Trim();
+                    if (string.IsNullOrEmpty(line)) continue;
+                    bool httpOnly = false;
+                    if (line.StartsWith("#HttpOnly_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        httpOnly = true;
+                        line = line.Substring("#HttpOnly_".Length);
+                    }
+                    else if (line.StartsWith("#"))
+                    {
+                        continue;
+                    }
+                    string[] parts = line.Split('\t');
+                    if (parts.Length < 7) continue;
+                    string domain = parts[0].Trim();
+                    string path = string.IsNullOrWhiteSpace(parts[2]) ? "/" : parts[2].Trim();
+                    bool secure = string.Equals(parts[3].Trim(), "TRUE", StringComparison.OrdinalIgnoreCase);
+                    string name = parts[5].Trim();
+                    string val = parts[6].Trim();
+                    if (string.IsNullOrEmpty(domain) || string.IsNullOrEmpty(name)) continue;
+                    try
+                    {
+                        var c = new Cookie(name, val, path, domain)
+                        {
+                            Secure = secure,
+                            HttpOnly = httpOnly
+                        };
+                        long expUnix;
+                        if (long.TryParse(parts[4].Trim(), out expUnix) && expUnix > 0)
+                        {
+                            var epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                            long maxSafe = (long)(DateTime.MaxValue.ToUniversalTime() - epoch).TotalSeconds - 60;
+                            if (expUnix < maxSafe) c.Expires = epoch.AddSeconds(expUnix).ToLocalTime();
+                        }
+                        jar.Add(c);
+                        loaded++;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return loaded;
         }
 
         private void InitializeUi()
@@ -1116,23 +1247,62 @@ namespace WeLoadWindows
                 Font = new Font("Segoe UI", 8.8f),
                 ForeColor = TextSecondary,
                 AutoSize = true,
-                Location = new Point(365, 13),
+                Location = new Point(340, 13),
                 Checked = false
+            };
+            chkUseBrowserCookies.CheckedChanged += (s, e) =>
+            {
+                if (!suppressCookieComboEvent)
+                {
+                    if (chkUseBrowserCookies.Checked &&
+                        cmbCookieBrowser != null &&
+                        cmbCookieBrowser.SelectedItem != null &&
+                        string.Equals(cmbCookieBrowser.SelectedItem.ToString(), "cookies.txt", StringComparison.OrdinalIgnoreCase) &&
+                        string.IsNullOrEmpty(ResolveCookiesTxtFilePath()))
+                    {
+                        PromptSelectCookiesTxtFile();
+                    }
+                    SaveCookieSettings();
+                    RefreshCookiesTxtButtonUi();
+                }
             };
             pnlUrlCard.Controls.Add(chkUseBrowserCookies);
 
             cmbCookieBrowser = new ComboBox
             {
-                Location = new Point(665, 10),
-                Width = 78,
+                Location = new Point(635, 10),
+                Width = 88,
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = CardInput,
                 ForeColor = TextPrimary,
                 Font = new Font("Segoe UI", 8.8f)
             };
-            cmbCookieBrowser.Items.AddRange(new object[] { "edge", "chrome", "firefox", "brave" });
-            cmbCookieBrowser.SelectedIndex = 0;
+            cmbCookieBrowser.Items.AddRange(new object[] { "cookies.txt", "edge", "chrome", "firefox", "brave" });
+            cmbCookieBrowser.SelectedIndex = 1;
+            cmbCookieBrowser.SelectedIndexChanged += (s, e) =>
+            {
+                if (!suppressCookieComboEvent)
+                {
+                    if (cmbCookieBrowser.SelectedItem != null &&
+                        string.Equals(cmbCookieBrowser.SelectedItem.ToString(), "cookies.txt", StringComparison.OrdinalIgnoreCase) &&
+                        string.IsNullOrEmpty(ResolveCookiesTxtFilePath()))
+                    {
+                        PromptSelectCookiesTxtFile();
+                    }
+                    SaveCookieSettings();
+                    RefreshCookiesTxtButtonUi();
+                }
+            };
             pnlUrlCard.Controls.Add(cmbCookieBrowser);
+
+            btnBrowseCookiesTxt = CreateStyledButton("📂 cookies.txt", Color.FromArgb(46, 118, 185), 96, 24);
+            btnBrowseCookiesTxt.Font = new Font("Segoe UI Semibold", 8.0f, FontStyle.Bold);
+            btnBrowseCookiesTxt.Location = new Point(728, 10);
+            btnBrowseCookiesTxt.Click += (s, e) => PromptSelectCookiesTxtFile();
+            pnlUrlCard.Controls.Add(btnBrowseCookiesTxt);
+
+            uiToolTip = new ToolTip();
+            uiToolTip.SetToolTip(btnBrowseCookiesTxt, "Import Netscape cookies.txt exported from your browser");
 
             chkAllowMixPlaylist = new CheckBox
             {
@@ -1140,7 +1310,7 @@ namespace WeLoadWindows
                 Font = new Font("Segoe UI", 8.8f),
                 ForeColor = TextSecondary,
                 AutoSize = true,
-                Location = new Point(760, 13),
+                Location = new Point(834, 13),
                 Checked = false
             };
             pnlUrlCard.Controls.Add(chkAllowMixPlaylist);
@@ -1255,9 +1425,9 @@ namespace WeLoadWindows
             };
             pnlUrlCard.Controls.Add(btnPaste);
 
-            btnClearUrl = CreateStyledButton("✖", Color.FromArgb(52, 54, 68), 40, 34);
+            btnClearUrl = CreateStyledButton("✖", Color.FromArgb(52, 54, 68), 44, 34);
             btnClearUrl.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnClearUrl.Location = new Point(pnlUrlCard.Width - 468, 74);
+            btnClearUrl.Location = new Point(pnlUrlCard.Width - 368, 74);
             btnClearUrl.Click += (s, e) =>
             {
                 ClearUrlInputAndPreview();
@@ -1265,26 +1435,15 @@ namespace WeLoadWindows
             };
             pnlUrlCard.Controls.Add(btnClearUrl);
 
-            btnBuiltInBrowser = CreateStyledButton("🌐 Browser", Color.FromArgb(22, 130, 96), 108, 34);
-            btnBuiltInBrowser.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnBuiltInBrowser.Location = new Point(pnlUrlCard.Width - 422, 74);
-            btnBuiltInBrowser.Click += (s, e) =>
-            {
-                string raw = (txtUrl.Text ?? "").Trim();
-                string target = string.IsNullOrEmpty(raw) ? "https://duckduckgo.com/" : BuildDuckDuckGoSearchUrl(ExtractSupportedUrlFromText(raw) ?? raw);
-                OpenBuiltInBrowser(target);
-            };
-            pnlUrlCard.Controls.Add(btnBuiltInBrowser);
-
-            btnDuckDuckGo = CreateStyledButton("🦆 Search", Color.FromArgb(62, 66, 86), 106, 34);
+            btnDuckDuckGo = CreateStyledButton("🦆 DuckDuckGo", Color.FromArgb(62, 66, 86), 120, 34);
             btnDuckDuckGo.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnDuckDuckGo.Location = new Point(pnlUrlCard.Width - 308, 74);
-            btnDuckDuckGo.Click += (s, e) => OpenBuiltInBrowser(BuildDuckDuckGoSearchUrl(txtUrl.Text));
+            btnDuckDuckGo.Location = new Point(pnlUrlCard.Width - 318, 74);
+            btnDuckDuckGo.Click += (s, e) => OpenDuckDuckGoSearch(txtUrl.Text);
             pnlUrlCard.Controls.Add(btnDuckDuckGo);
 
-            btnFetch = CreateStyledButton(I18n.T("btn_search"), AccentRed, 180, 34);
+            btnFetch = CreateStyledButton(I18n.T("btn_search"), AccentRed, 175, 34);
             btnFetch.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnFetch.Location = new Point(pnlUrlCard.Width - 196, 74);
+            btnFetch.Location = new Point(pnlUrlCard.Width - 190, 74);
             btnFetch.Click += async (s, e) => await FetchMediaInfoAsync(false);
             pnlUrlCard.Controls.Add(btnFetch);
 
@@ -1316,19 +1475,18 @@ namespace WeLoadWindows
                 qBtn.Font = new Font("Segoe UI Semibold", 8.0f);
                 qBtn.Margin = new Padding(0, 0, 6, 0);
                 string targetSite = qs.Item2;
-                qBtn.Click += (s, e) => OpenBuiltInBrowser(targetSite);
+                qBtn.Click += (s, e) => OpenUrlInBrowserSafe(targetSite);
                 flpQuickSites.Controls.Add(qBtn);
             }
             pnlUrlCard.Controls.Add(flpQuickSites);
 
             pnlUrlCard.Resize += (s, e) =>
             {
-                btnFetch.Left = pnlUrlCard.ClientSize.Width - 196;
-                btnDuckDuckGo.Left = btnFetch.Left - 112;
-                btnBuiltInBrowser.Left = btnDuckDuckGo.Left - 114;
-                btnClearUrl.Left = btnBuiltInBrowser.Left - 46;
+                btnFetch.Left = pnlUrlCard.ClientSize.Width - 190;
+                btnDuckDuckGo.Left = btnFetch.Left - 126;
+                btnClearUrl.Left = btnDuckDuckGo.Left - 50;
                 btnPaste.Left = btnClearUrl.Left - 101;
-                txtUrl.Width = Math.Max(160, btnPaste.Left - 24);
+                txtUrl.Width = Math.Max(180, btnPaste.Left - 24);
                 flpQuickSites.Width = Math.Max(200, pnlUrlCard.ClientSize.Width - 32);
             };
 
@@ -2526,9 +2684,7 @@ namespace WeLoadWindows
         internal int EnqueueBatchUrls(List<string> urls, bool startImmediately = true)
         {
             if (urls == null || urls.Count == 0) return 0;
-            string cookieBrowser = (chkUseBrowserCookies != null && chkUseBrowserCookies.Checked && cmbCookieBrowser != null && cmbCookieBrowser.SelectedItem != null)
-                ? cmbCookieBrowser.SelectedItem.ToString()
-                : null;
+            string cookieBrowser = GetActiveCookieSpec(false);
 
             int added = 0;
             foreach (string raw in urls)
@@ -2621,8 +2777,11 @@ namespace WeLoadWindows
             SocialPlatform platform = DetectPlatform(url);
             selectedPlatform = platform;
 
-            bool useCookies = chkUseBrowserCookies.Checked;
-            string browserName = cmbCookieBrowser.SelectedItem != null ? cmbCookieBrowser.SelectedItem.ToString() : "edge";
+            string activeCookieSpec = GetActiveCookieSpec(true);
+            bool useCookies = !string.IsNullOrEmpty(activeCookieSpec);
+            string browserName = cmbCookieBrowser.SelectedItem != null && !string.Equals(cmbCookieBrowser.SelectedItem.ToString(), "cookies.txt", StringComparison.OrdinalIgnoreCase)
+                ? cmbCookieBrowser.SelectedItem.ToString()
+                : "edge";
 
             btnFetch.Text = I18n.T("btn_searching");
 
@@ -2633,7 +2792,7 @@ namespace WeLoadWindows
                     await engineInitTask;
                 }
                 bool single = IsSingleVideoUrl(url, platform);
-                string cookieArg = useCookies ? ("--cookies-from-browser " + browserName) : "";
+                string cookieArg = useCookies ? BuildYtDlpCookieArgString(activeCookieSpec) : "";
                 string args = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} \"{2}\"",
                     single ? "--no-playlist" : "", cookieArg, url);
 
@@ -2650,12 +2809,23 @@ namespace WeLoadWindows
 
                 if (firstEx != null)
                 {
-                    // Auto-retry with installed browser cookies (or generic cookie header when not using browser cookies)
+                    // Auto-retry with cookies.txt (if available), installed browser cookies, or generic cookie header
                     if (!token.IsCancellationRequested && (useCookies || platform != SocialPlatform.YouTube))
                     {
-                        string fallbackExtraArg = useCookies
-                            ? "--add-header \"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; age_pass=1; platform=pc\""
-                            : ("--cookies-from-browser " + browserName);
+                        string autoCookiesTxt = ResolveCookiesTxtFilePath();
+                        string fallbackExtraArg;
+                        if (useCookies)
+                        {
+                            fallbackExtraArg = "--add-header \"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; age_pass=1; platform=pc\"";
+                        }
+                        else if (!string.IsNullOrEmpty(autoCookiesTxt))
+                        {
+                            fallbackExtraArg = BuildYtDlpCookieArgString("file:" + autoCookiesTxt);
+                        }
+                        else
+                        {
+                            fallbackExtraArg = "--cookies-from-browser " + browserName;
+                        }
                         string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} \"{2}\"",
                             single ? "--no-playlist" : "", fallbackExtraArg, url);
                         try
@@ -2703,25 +2873,6 @@ namespace WeLoadWindows
                 {
                     string errLine = FirstLine(ex.Message);
                     SaveFailedLink(url, rawUrl, platform, null, errLine);
-
-                    bool needsInteractiveBrowser =
-                        ex.Message.IndexOf("PhantomJS", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        ex.Message.IndexOf("login", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        ex.Message.IndexOf("Sign in", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        ex.Message.IndexOf("403", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        ex.Message.IndexOf("No downloadable", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        string.Equals(errLine, I18n.T("msg_no_info"), StringComparison.OrdinalIgnoreCase);
-
-                    if (needsInteractiveBrowser && !string.IsNullOrWhiteSpace(rawUrl) && rawUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                    {
-                        string bMsg = errLine +
-                            "\n\n🌐 This page requires interactive browser loading.\nOpen it in WeLoad's Built-in Browser now so you can view the page and click '⬇ Download Now'?";
-                        if (MessageBox.Show(bMsg, "Open in Built-in Browser", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                        {
-                            OpenBuiltInBrowser(rawUrl);
-                            return;
-                        }
-                    }
 
                     bool isTimeoutOrBlocked = ex.Message.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         ex.Message.IndexOf("10060", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -3100,9 +3251,7 @@ namespace WeLoadWindows
                 if (m.Success) videoHeight = int.Parse(m.Groups[1].Value);
             }
 
-            string cookieBrowser = chkUseBrowserCookies.Checked && cmbCookieBrowser.SelectedItem != null
-                ? cmbCookieBrowser.SelectedItem.ToString()
-                : null;
+            string cookieBrowser = GetActiveCookieSpec(true);
 
             var newJobs = new List<DownloadJob>();
             if (media.IsPlaylist)
@@ -3131,9 +3280,7 @@ namespace WeLoadWindows
                         AudioFormat = audioFmt,
                         VideoHeight = videoHeight,
                         OutputDir = plFolder,
-                        BrowserCookies = cookieBrowser,
-                        CookieFilePath = media.CookieFilePath,
-                        CustomUserAgent = media.CustomUserAgent
+                        BrowserCookies = cookieBrowser
                     });
                 }
                 if (newJobs.Count == 0)
@@ -3167,9 +3314,7 @@ namespace WeLoadWindows
                     AudioFormat = audioFmt,
                     VideoHeight = videoHeight,
                     OutputDir = DownloadFolder,
-                    BrowserCookies = cookieBrowser,
-                    CookieFilePath = media.CookieFilePath,
-                    CustomUserAgent = media.CustomUserAgent
+                    BrowserCookies = cookieBrowser
                 });
             }
 
@@ -3333,15 +3478,7 @@ namespace WeLoadWindows
                 {
                     job.Failed = true;
                     string errShort = FirstLine(ex.Message);
-                    bool phantomOrChallenge = errShort.IndexOf("PhantomJS", StringComparison.OrdinalIgnoreCase) >= 0;
-                    if (phantomOrChallenge)
-                    {
-                        UpdateJobUi(job, "🌐 Browser Required — Opening in Built-in Browser...", job.Progress, "-", "-");
-                    }
-                    else
-                    {
-                        UpdateJobUi(job, I18n.T("status_failed") + errShort, job.Progress, "-", "-");
-                    }
+                    UpdateJobUi(job, I18n.T("status_failed") + errShort, job.Progress, "-", "-");
                     SafeUiInvoke(() =>
                     {
                         history.RemoveAll(h => h.Id == job.Id);
@@ -3360,16 +3497,6 @@ namespace WeLoadWindows
                         SaveHistory();
                         SaveJobs();
                         RefreshHistoryListView();
-
-                        if (phantomOrChallenge)
-                        {
-                            string targetPage = !string.IsNullOrWhiteSpace(job.RawInputUrl) ? job.RawInputUrl : job.Url;
-                            if (!string.IsNullOrWhiteSpace(targetPage) && !autoBrowserPromptedUrls.Contains(targetPage))
-                            {
-                                autoBrowserPromptedUrls.Add(targetPage);
-                                OpenBuiltInBrowser(targetPage);
-                            }
-                        }
                     });
                 }
             }
@@ -3405,33 +3532,35 @@ namespace WeLoadWindows
                 "--print-to-file", "after_move:filepath", string.Format("\"{0}\"", pathFile)
             };
 
-            bool hasCookieFile = !string.IsNullOrWhiteSpace(job.CookieFilePath) && File.Exists(job.CookieFilePath);
-            if (hasCookieFile)
+            if (useCookies && !string.IsNullOrEmpty(job.BrowserCookies))
             {
-                args.Add("--cookies");
-                args.Add(string.Format("\"{0}\"", job.CookieFilePath));
+                if (job.BrowserCookies.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+                {
+                    string cookieFile = job.BrowserCookies.Substring(5);
+                    if (File.Exists(cookieFile))
+                    {
+                        args.Add("--cookies");
+                        args.Add(string.Format("\"{0}\"", cookieFile));
+                    }
+                }
+                else
+                {
+                    args.Add("--cookies-from-browser");
+                    args.Add(job.BrowserCookies);
+                }
             }
-            else if (useCookies && !string.IsNullOrEmpty(job.BrowserCookies))
-            {
-                args.Add("--cookies-from-browser");
-                args.Add(job.BrowserCookies);
-            }
-
-            string uaToUse = !string.IsNullOrWhiteSpace(job.CustomUserAgent)
-                ? job.CustomUserAgent
-                : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
             string refUrl = !string.IsNullOrWhiteSpace(job.RawInputUrl) ? job.RawInputUrl : job.Url;
             if (!string.IsNullOrWhiteSpace(refUrl) &&
                 refUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
-                (hasCookieFile || !string.Equals(refUrl, job.Url, StringComparison.OrdinalIgnoreCase)))
+                !string.Equals(refUrl, job.Url, StringComparison.OrdinalIgnoreCase))
             {
                 args.Add("--referer");
                 args.Add(string.Format("\"{0}\"", refUrl));
                 args.Add("--user-agent");
-                args.Add(string.Format("\"{0}\"", uaToUse.Replace("\"", "")));
+                args.Add("\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36\"");
             }
-            else if (job.Platform == SocialPlatform.TikTokOrOther && !hasCookieFile && !(useCookies && !string.IsNullOrEmpty(job.BrowserCookies)))
+            else if (job.Platform == SocialPlatform.TikTokOrOther && !(useCookies && !string.IsNullOrEmpty(job.BrowserCookies)))
             {
                 args.Add("--add-header");
                 args.Add("\"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; age_pass=1; platform=pc\"");
@@ -3560,10 +3689,11 @@ namespace WeLoadWindows
 
                 if (proc.ExitCode != 0 && string.IsNullOrEmpty(job.OutputFilePath))
                 {
-                    // 1. Auto-retry once with Edge browser cookies on non-YouTube sites if cookies weren't used yet
+                    // 1. Auto-retry once with cookies.txt (if present) or Edge browser cookies on non-YouTube sites if cookies weren't used yet
                     if (!useCookies && string.IsNullOrEmpty(job.BrowserCookies) && job.Platform != SocialPlatform.YouTube)
                     {
-                        job.BrowserCookies = "edge";
+                        string autoTxt = ResolveCookiesTxtFilePath();
+                        job.BrowserCookies = !string.IsNullOrEmpty(autoTxt) ? ("file:" + autoTxt) : "edge";
                         try
                         {
                             ExecuteYtDlpDownloadProcess(job, pathFile, true);
@@ -3636,6 +3766,11 @@ namespace WeLoadWindows
 
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
                 var sharedJar = new CookieContainer();
+                string activeCookiesTxt = ResolveCookiesTxtFilePath();
+                if (!string.IsNullOrEmpty(activeCookiesTxt))
+                {
+                    LoadNetscapeCookiesTxtIntoJar(activeCookiesTxt, sharedJar);
+                }
                 Action<string> seedGenericCookies = target =>
                 {
                     try
@@ -4465,6 +4600,8 @@ namespace WeLoadWindows
             else if (job.Paused || job.Canceled || job.Failed || !job.IsActive)
             {
                 // Resume or retry from exact byte offset using yt-dlp --continue
+                string activeSpec = GetActiveCookieSpec(false);
+                if (!string.IsNullOrEmpty(activeSpec)) job.BrowserCookies = activeSpec;
                 job.Paused = false;
                 job.Canceled = false;
                 job.Failed = false;
@@ -4551,8 +4688,10 @@ namespace WeLoadWindows
 
         private void RetryAllFailedQueueItems()
         {
+            string activeSpec = GetActiveCookieSpec(false);
             foreach (var job in jobs.Where(j => j.Failed || j.Canceled).ToList())
             {
+                if (!string.IsNullOrEmpty(activeSpec)) job.BrowserCookies = activeSpec;
                 job.Finished = false;
                 job.Paused = false;
                 job.Canceled = false;
@@ -4572,9 +4711,7 @@ namespace WeLoadWindows
                 ? title
                 : (platform.ToString() + " Video (" + (cleanUrl.Length > 48 ? cleanUrl.Substring(0, 48) + "..." : cleanUrl) + ")");
 
-            string cookieBrowser = (chkUseBrowserCookies != null && chkUseBrowserCookies.Checked && cmbCookieBrowser != null && cmbCookieBrowser.SelectedItem != null)
-                ? cmbCookieBrowser.SelectedItem.ToString()
-                : null;
+            string cookieBrowser = GetActiveCookieSpec(false);
 
             var existing = jobs.FirstOrDefault(j => string.Equals(j.Url, cleanUrl, StringComparison.OrdinalIgnoreCase) && !j.Finished);
             DownloadJob targetJob;
@@ -4650,13 +4787,12 @@ namespace WeLoadWindows
             string cleanUrl = NormalizeMediaUrl(rawUrl);
             if (string.IsNullOrWhiteSpace(cleanUrl)) return null;
             SocialPlatform platform = DetectPlatform(cleanUrl);
-            string cookieBrowser = (chkUseBrowserCookies != null && chkUseBrowserCookies.Checked && cmbCookieBrowser != null && cmbCookieBrowser.SelectedItem != null)
-                ? cmbCookieBrowser.SelectedItem.ToString()
-                : null;
+            string cookieBrowser = GetActiveCookieSpec(false);
 
             var existing = jobs.FirstOrDefault(j => string.Equals(j.Url, cleanUrl, StringComparison.OrdinalIgnoreCase) && !j.Finished);
             if (existing != null)
             {
+                if (!string.IsNullOrWhiteSpace(cookieBrowser)) existing.BrowserCookies = cookieBrowser;
                 if (!string.IsNullOrWhiteSpace(customTitle))
                 {
                     existing.CustomTitle = customTitle.Trim();
@@ -4714,14 +4850,8 @@ namespace WeLoadWindows
             var job = lvQueue.SelectedItems[0].Tag as DownloadJob;
             if (job == null) return;
 
-            if (job.Failed && !string.IsNullOrEmpty(job.Status) &&
-                (job.Status.IndexOf("Browser Required", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                 job.Status.IndexOf("PhantomJS", StringComparison.OrdinalIgnoreCase) >= 0))
-            {
-                OpenBuiltInBrowser(!string.IsNullOrWhiteSpace(job.RawInputUrl) ? job.RawInputUrl : job.Url);
-                return;
-            }
-
+            string activeSpec = GetActiveCookieSpec(false);
+            if (!string.IsNullOrEmpty(activeSpec)) job.BrowserCookies = activeSpec;
             job.Finished = false;
             job.Paused = false;
             job.Canceled = false;
@@ -5122,153 +5252,9 @@ namespace WeLoadWindows
                     KillProcessTree(job.RunningProcess);
                 }
                 SaveJobs();
-                try
-                {
-                    if (activeBrowserForm != null && !activeBrowserForm.IsDisposed)
-                    {
-                        activeBrowserForm.Close();
-                    }
-                }
-                catch { }
-                foreach (string cf in ephemeralCookieFiles)
-                {
-                    try { if (File.Exists(cf)) File.Delete(cf); } catch { }
-                }
             }
             catch { }
             base.OnFormClosing(e);
-        }
-
-        internal void RegisterEphemeralCookieFile(string path)
-        {
-            if (!string.IsNullOrWhiteSpace(path))
-            {
-                lock (ephemeralCookieFiles)
-                {
-                    ephemeralCookieFiles.Add(path);
-                }
-            }
-        }
-
-        internal void OpenBuiltInBrowser(string initialUrl)
-        {
-            SafeUiInvoke(() =>
-            {
-                try
-                {
-                    Program.EnsureWebView2NativeLoader();
-                    string startUrl = string.IsNullOrWhiteSpace(initialUrl) ? "https://duckduckgo.com/" : initialUrl.Trim();
-                    if (!startUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                        !startUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                    {
-                        startUrl = BuildDuckDuckGoSearchUrl(startUrl);
-                    }
-                    if (activeBrowserForm == null || activeBrowserForm.IsDisposed)
-                    {
-                        activeBrowserForm = new BuiltInBrowserForm(this, startUrl);
-                        activeBrowserForm.Show(this);
-                    }
-                    else
-                    {
-                        if (activeBrowserForm.WindowState == FormWindowState.Minimized)
-                            activeBrowserForm.WindowState = FormWindowState.Normal;
-                        activeBrowserForm.BringToFront();
-                        activeBrowserForm.Activate();
-                        activeBrowserForm.NavigateToUrl(startUrl);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Could not launch Built-in Browser (WebView2): " + ex.Message, "Browser Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-            });
-        }
-
-        internal void ReceiveMediaFromBuiltInBrowser(MediaMetadata meta, bool autoStartDownload)
-        {
-            if (meta == null) return;
-            SafeUiInvoke(() =>
-            {
-                // Remove any failed placeholder job for this exact page URL so queue stays clean
-                if (!string.IsNullOrWhiteSpace(meta.RawInputUrl))
-                {
-                    var staleFailed = jobs.Where(j =>
-                        j.Failed &&
-                        (string.Equals(j.Url, meta.RawInputUrl, StringComparison.OrdinalIgnoreCase) ||
-                         string.Equals(j.RawInputUrl, meta.RawInputUrl, StringComparison.OrdinalIgnoreCase))).ToList();
-                    foreach (var sf in staleFailed)
-                    {
-                        jobs.Remove(sf);
-                        foreach (ListViewItem lvi in lvQueue.Items)
-                        {
-                            if (lvi.Tag == sf) { lvQueue.Items.Remove(lvi); break; }
-                        }
-                    }
-                }
-
-                currentMedia = meta;
-                DisplayMediaMetadata(meta);
-                if (autoStartDownload)
-                {
-                    EnqueueCurrentMedia();
-                }
-                else
-                {
-                    if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-                    BringToFront();
-                    Activate();
-                }
-            });
-        }
-
-        internal MediaMetadata RunYtDlpJsonWithCookieFile(string pageUrl, SocialPlatform platform, string cookieFilePath, string userAgent)
-        {
-            try
-            {
-                if (!File.Exists(YtDlpPath) || string.IsNullOrWhiteSpace(pageUrl)) return null;
-                var parts = new List<string>
-                {
-                    "--dump-single-json",
-                    "--flat-playlist",
-                    "--no-playlist",
-                    "--no-warnings",
-                    "--no-check-certificates",
-                    "--socket-timeout", "18"
-                };
-                if (!string.IsNullOrWhiteSpace(cookieFilePath) && File.Exists(cookieFilePath))
-                {
-                    parts.Add("--cookies");
-                    parts.Add(string.Format("\"{0}\"", cookieFilePath));
-                }
-                if (!string.IsNullOrWhiteSpace(userAgent))
-                {
-                    parts.Add("--user-agent");
-                    parts.Add(string.Format("\"{0}\"", userAgent.Replace("\"", "")));
-                }
-                parts.Add("--referer");
-                parts.Add(string.Format("\"{0}\"", pageUrl));
-                parts.Add(string.Format("\"{0}\"", pageUrl));
-
-                using (var cts = new CancellationTokenSource(22000))
-                {
-                    string jsonOut = RunCommandCaptureStdout(YtDlpPath, string.Join(" ", parts), cts.Token);
-                    if (!string.IsNullOrWhiteSpace(jsonOut) && jsonOut.Contains("{"))
-                    {
-                        int idx = jsonOut.IndexOf('{');
-                        var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-                        var root = serializer.Deserialize<Dictionary<string, object>>(jsonOut.Substring(idx));
-                        var meta = ParseMetadata(pageUrl, pageUrl, platform, root);
-                        if (meta != null)
-                        {
-                            meta.CookieFilePath = cookieFilePath;
-                            meta.CustomUserAgent = userAgent;
-                            return meta;
-                        }
-                    }
-                }
-            }
-            catch { }
-            return null;
         }
 
         private void PlaySelectedQueueItem()
@@ -5552,712 +5538,6 @@ namespace WeLoadWindows
             var lines = s.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             string errLine = lines.LastOrDefault(l => l.Contains("ERROR:")) ?? lines.LastOrDefault() ?? s;
             return errLine.Replace("ERROR:", "").Trim();
-        }
-    }
-
-    public class BuiltInBrowserForm : Form
-    {
-        private readonly MainForm ownerForm;
-        private string pendingInitialUrl;
-        private readonly string tempUserDataDir;
-
-        private readonly Color BgDark = Color.FromArgb(15, 19, 30);
-        private readonly Color BarDark = Color.FromArgb(24, 30, 46);
-        private readonly Color InputDark = Color.FromArgb(34, 42, 62);
-        private readonly Color AccentBlue = Color.FromArgb(37, 99, 235);
-        private readonly Color AccentGreen = Color.FromArgb(22, 163, 106);
-        private readonly Color TextPrimary = Color.FromArgb(245, 245, 250);
-        private readonly Color TextMuted = Color.FromArgb(175, 180, 195);
-
-        private Button btnBack;
-        private Button btnForward;
-        private Button btnReload;
-        private Button btnHome;
-        private TextBox txtAddress;
-        private Button btnGo;
-        private Button btnLoadQualities;
-        private Button btnDownloadNow;
-        private Label lblStatus;
-        private Panel pnlWebHost;
-        private WebView2 webView;
-        private System.Windows.Forms.Timer probeTimer;
-
-        private bool isWebViewReady = false;
-        private bool isGrabbing = false;
-        private readonly object sniffLock = new object();
-        private readonly List<string> sniffedMediaUrls = new List<string>();
-
-        private static readonly string[] AdBlockedHosts = new string[]
-        {
-            "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-            "exoclick.com", "exosrv.com", "juicyads.com", "trafficjunky.net", "trafficjunky.com",
-            "popads.net", "popcash.net", "propellerads.com", "adsterra.com", "hilltopads.net",
-            "clickadu.com", "tsyndicate.com", "realsrv.com", "tsyndicate.com"
-        };
-
-        public BuiltInBrowserForm(MainForm owner, string initialUrl)
-        {
-            ownerForm = owner;
-            pendingInitialUrl = string.IsNullOrWhiteSpace(initialUrl) ? "https://duckduckgo.com/" : initialUrl.Trim();
-            tempUserDataDir = Path.Combine(Path.GetTempPath(), "weload_wv2_fresh_" + Guid.NewGuid().ToString("N"));
-
-            Text = "WeLoad — Built-in Browser (Fresh No-Cache Session)";
-            Size = new Size(1180, 760);
-            MinimumSize = new Size(820, 520);
-            StartPosition = FormStartPosition.CenterScreen;
-            BackColor = BgDark;
-            ForeColor = TextPrimary;
-            try { if (owner != null && owner.Icon != null) Icon = owner.Icon; } catch { }
-
-            BuildBrowserUi();
-            Load += async (s, e) => await InitializeWebViewAsync();
-        }
-
-        private Button MakeBarButton(string text, Color bg, int width, int height)
-        {
-            var b = new Button
-            {
-                Text = text,
-                Size = new Size(width, height),
-                BackColor = bg,
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI Semibold", 9f, FontStyle.Bold),
-                Cursor = Cursors.Hand
-            };
-            b.FlatAppearance.BorderSize = 0;
-            return b;
-        }
-
-        private void BuildBrowserUi()
-        {
-            Panel pnlTop = new Panel
-            {
-                Dock = DockStyle.Top,
-                Height = 76,
-                BackColor = BarDark,
-                Padding = new Padding(10, 8, 10, 6)
-            };
-
-            btnBack = MakeBarButton("◀", Color.FromArgb(46, 52, 70), 36, 32);
-            btnBack.Location = new Point(10, 8);
-            btnBack.Click += (s, e) => { if (isWebViewReady && webView.CanGoBack) webView.GoBack(); };
-            pnlTop.Controls.Add(btnBack);
-
-            btnForward = MakeBarButton("▶", Color.FromArgb(46, 52, 70), 36, 32);
-            btnForward.Location = new Point(50, 8);
-            btnForward.Click += (s, e) => { if (isWebViewReady && webView.CanGoForward) webView.GoForward(); };
-            pnlTop.Controls.Add(btnForward);
-
-            btnReload = MakeBarButton("⟳", Color.FromArgb(46, 52, 70), 36, 32);
-            btnReload.Location = new Point(90, 8);
-            btnReload.Click += (s, e) => { if (isWebViewReady) webView.Reload(); };
-            pnlTop.Controls.Add(btnReload);
-
-            btnHome = MakeBarButton("🏠", Color.FromArgb(46, 52, 70), 36, 32);
-            btnHome.Location = new Point(130, 8);
-            btnHome.Click += (s, e) => NavigateToUrl("https://duckduckgo.com/");
-            pnlTop.Controls.Add(btnHome);
-
-            txtAddress = new TextBox
-            {
-                Location = new Point(174, 10),
-                Size = new Size(580, 28),
-                Font = new Font("Segoe UI", 10.5f),
-                BackColor = InputDark,
-                ForeColor = TextPrimary,
-                BorderStyle = BorderStyle.FixedSingle,
-                Text = pendingInitialUrl
-            };
-            txtAddress.KeyDown += (s, e) =>
-            {
-                if (e.KeyCode == Keys.Enter)
-                {
-                    e.SuppressKeyPress = true;
-                    NavigateToUrl(txtAddress.Text);
-                }
-            };
-            pnlTop.Controls.Add(txtAddress);
-
-            btnGo = MakeBarButton("Go", Color.FromArgb(56, 64, 86), 48, 32);
-            btnGo.Click += (s, e) => NavigateToUrl(txtAddress.Text);
-            pnlTop.Controls.Add(btnGo);
-
-            btnLoadQualities = MakeBarButton("🔍 Qualities", AccentBlue, 122, 32);
-            btnLoadQualities.Click += async (s, e) => await GrabCurrentPageMediaAsync(false);
-            pnlTop.Controls.Add(btnLoadQualities);
-
-            btnDownloadNow = MakeBarButton("⬇ Download Video", AccentGreen, 162, 32);
-            btnDownloadNow.Click += async (s, e) => await GrabCurrentPageMediaAsync(true);
-            pnlTop.Controls.Add(btnDownloadNow);
-
-            lblStatus = new Label
-            {
-                Location = new Point(12, 47),
-                Size = new Size(1140, 22),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Font = new Font("Segoe UI", 8.8f),
-                ForeColor = TextMuted,
-                AutoEllipsis = true,
-                Text = "🔒 Fresh no-cache browser session — Open any video page and click '⬇ Download Video' or '🔍 Qualities'."
-            };
-            pnlTop.Controls.Add(lblStatus);
-
-            pnlTop.Resize += (s, e) =>
-            {
-                int right = pnlTop.ClientSize.Width - 10;
-                btnDownloadNow.Location = new Point(right - btnDownloadNow.Width, 8);
-                right = btnDownloadNow.Left - 6;
-                btnLoadQualities.Location = new Point(right - btnLoadQualities.Width, 8);
-                right = btnLoadQualities.Left - 6;
-                btnGo.Location = new Point(right - btnGo.Width, 8);
-                right = btnGo.Left - 6;
-                txtAddress.Width = Math.Max(160, right - txtAddress.Left);
-            };
-
-            pnlWebHost = new Panel
-            {
-                Dock = DockStyle.Fill,
-                BackColor = BgDark
-            };
-
-            Controls.Add(pnlWebHost);
-            Controls.Add(pnlTop);
-
-            // Trigger initial layout positions
-            int initRight = pnlTop.ClientSize.Width - 10;
-            btnDownloadNow.Location = new Point(initRight - btnDownloadNow.Width, 8);
-            initRight = btnDownloadNow.Left - 6;
-            btnLoadQualities.Location = new Point(initRight - btnLoadQualities.Width, 8);
-            initRight = btnLoadQualities.Left - 6;
-            btnGo.Location = new Point(initRight - btnGo.Width, 8);
-            initRight = btnGo.Left - 6;
-            txtAddress.Width = Math.Max(160, initRight - txtAddress.Left);
-
-            probeTimer = new System.Windows.Forms.Timer { Interval = 1800 };
-            probeTimer.Tick += async (s, e) => await PassiveCheckVideoPresenceAsync();
-        }
-
-        private static bool IsBlockedAdUrl(string url)
-        {
-            if (string.IsNullOrWhiteSpace(url)) return false;
-            string low = url.ToLowerInvariant();
-            for (int i = 0; i < AdBlockedHosts.Length; i++)
-            {
-                if (low.Contains(AdBlockedHosts[i])) return true;
-            }
-            return false;
-        }
-
-        private async Task InitializeWebViewAsync()
-        {
-            try
-            {
-                Directory.CreateDirectory(tempUserDataDir);
-                webView = new WebView2
-                {
-                    Dock = DockStyle.Fill,
-                    DefaultBackgroundColor = BgDark
-                };
-                pnlWebHost.Controls.Add(webView);
-
-                var env = await CoreWebView2Environment.CreateAsync(null, tempUserDataDir, null);
-                await webView.EnsureCoreWebView2Async(env);
-
-                webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
-                webView.CoreWebView2.Settings.AreDefaultScriptDialogsEnabled = true;
-
-                webView.CoreWebView2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-                webView.CoreWebView2.WebResourceRequested += (s, e) =>
-                {
-                    try
-                    {
-                        string reqUri = e.Request != null ? e.Request.Uri : null;
-                        if (string.IsNullOrEmpty(reqUri)) return;
-                        if (IsBlockedAdUrl(reqUri)) return;
-
-                        string clean = reqUri.Split('?')[0].Split('#')[0].ToLowerInvariant();
-                        if (clean.EndsWith(".m3u8") || clean.EndsWith(".mp4"))
-                        {
-                            string lowFull = reqUri.ToLowerInvariant();
-                            if (lowFull.Contains("preview") || lowFull.Contains("thumb") || lowFull.Contains("sprite") ||
-                                lowFull.Contains("banner") || lowFull.Contains("trailer") || lowFull.Contains("hover"))
-                                return;
-                            lock (sniffLock)
-                            {
-                                if (!sniffedMediaUrls.Contains(reqUri))
-                                {
-                                    sniffedMediaUrls.Add(reqUri);
-                                }
-                            }
-                        }
-                    }
-                    catch { }
-                };
-
-                webView.CoreWebView2.NewWindowRequested += (s, e) =>
-                {
-                    try
-                    {
-                        string target = e.Uri ?? "";
-                        e.Handled = true;
-                        if (!string.IsNullOrEmpty(target) && !IsBlockedAdUrl(target) && e.IsUserInitiated)
-                        {
-                            webView.CoreWebView2.Navigate(target);
-                        }
-                    }
-                    catch { }
-                };
-
-                webView.CoreWebView2.NavigationStarting += (s, e) =>
-                {
-                    if (e.IsRedirected) return;
-                    lock (sniffLock)
-                    {
-                        sniffedMediaUrls.Clear();
-                    }
-                    if (!txtAddress.Focused && !string.IsNullOrEmpty(e.Uri))
-                    {
-                        txtAddress.Text = e.Uri;
-                    }
-                    if (!isGrabbing)
-                    {
-                        lblStatus.ForeColor = TextMuted;
-                        lblStatus.Text = "⏳ Loading page...";
-                    }
-                };
-
-                webView.CoreWebView2.SourceChanged += (s, e) =>
-                {
-                    try
-                    {
-                        if (!txtAddress.Focused && webView.Source != null)
-                        {
-                            txtAddress.Text = webView.Source.ToString();
-                        }
-                    }
-                    catch { }
-                };
-
-                webView.CoreWebView2.NavigationCompleted += async (s, e) =>
-                {
-                    try
-                    {
-                        if (!txtAddress.Focused && webView.Source != null)
-                        {
-                            txtAddress.Text = webView.Source.ToString();
-                        }
-                        await PassiveCheckVideoPresenceAsync();
-                    }
-                    catch { }
-                };
-
-                isWebViewReady = true;
-                probeTimer.Start();
-                NavigateToUrl(pendingInitialUrl);
-            }
-            catch (Exception ex)
-            {
-                lblStatus.ForeColor = Color.FromArgb(255, 130, 130);
-                lblStatus.Text = "⚠ Edge WebView2 Runtime error: " + ex.Message;
-            }
-        }
-
-        public void NavigateToUrl(string rawInput)
-        {
-            string target = MainForm.BuildDuckDuckGoSearchUrl(rawInput);
-            pendingInitialUrl = target;
-            if (txtAddress != null) txtAddress.Text = target;
-            if (isWebViewReady && webView != null && webView.CoreWebView2 != null)
-            {
-                try
-                {
-                    lock (sniffLock) { sniffedMediaUrls.Clear(); }
-                    webView.CoreWebView2.Navigate(target);
-                }
-                catch { }
-            }
-        }
-
-        private async Task PassiveCheckVideoPresenceAsync()
-        {
-            if (!isWebViewReady || isGrabbing || webView == null || webView.CoreWebView2 == null) return;
-            try
-            {
-                int sniffCount = 0;
-                lock (sniffLock) { sniffCount = sniffedMediaUrls.Count; }
-
-                string rawCheck = await webView.CoreWebView2.ExecuteScriptAsync(
-                    "(function(){ try { " +
-                    "var v = document.querySelectorAll('video').length; " +
-                    "var h = document.documentElement ? document.documentElement.innerHTML : ''; " +
-                    "var hasPlayer = v > 0 || h.indexOf('mediaDefinitions') >= 0 || h.indexOf('setVideoUrlHigh') >= 0 || h.indexOf('video_alt_url') >= 0; " +
-                    "return hasPlayer ? '1' : '0'; " +
-                    "} catch(e) { return '0'; } })()");
-
-                bool detected = sniffCount > 0 || (rawCheck != null && rawCheck.Contains("1"));
-                string title = webView.CoreWebView2.DocumentTitle ?? "";
-                if (detected)
-                {
-                    lblStatus.ForeColor = Color.FromArgb(110, 240, 165);
-                    lblStatus.Text = "🎬 Video ready on page — Click '⬇ Download Video' or '🔍 Qualities'  •  " + title;
-                }
-                else if (!string.IsNullOrWhiteSpace(title))
-                {
-                    lblStatus.ForeColor = TextMuted;
-                    lblStatus.Text = "🌐 " + title;
-                }
-            }
-            catch { }
-        }
-
-        private async Task<string> ExportLiveCookiesToTempNetscapeFileAsync(CookieContainer alsoPopulateJar)
-        {
-            try
-            {
-                var cookies = await webView.CoreWebView2.CookieManager.GetCookiesAsync(null);
-                if (cookies == null || cookies.Count == 0) return null;
-
-                string cookieFile = Path.Combine(Path.GetTempPath(), "weload_wv2_cookies_" + Guid.NewGuid().ToString("N") + ".txt");
-                var sb = new StringBuilder();
-                sb.AppendLine("# Netscape HTTP Cookie File");
-                sb.AppendLine("# Ephemeral session cookies exported from WeLoad Built-in Browser");
-
-                DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-                long fallbackSessionExp = (long)(DateTime.UtcNow.AddHours(12) - epoch).TotalSeconds;
-
-                foreach (var c in cookies)
-                {
-                    if (c == null || string.IsNullOrEmpty(c.Name)) continue;
-                    string dom = string.IsNullOrEmpty(c.Domain) ? "" : c.Domain.Trim();
-                    if (string.IsNullOrEmpty(dom)) continue;
-                    string includeSub = dom.StartsWith(".") ? "TRUE" : "FALSE";
-                    string path = string.IsNullOrEmpty(c.Path) ? "/" : c.Path;
-                    string sec = c.IsSecure ? "TRUE" : "FALSE";
-                    long exp = fallbackSessionExp;
-                    try
-                    {
-                        if (!c.IsSession && c.Expires.ToUniversalTime() > DateTime.UtcNow)
-                        {
-                            exp = (long)(c.Expires.ToUniversalTime() - epoch).TotalSeconds;
-                        }
-                    }
-                    catch { exp = fallbackSessionExp; }
-
-                    string safeVal = (c.Value ?? "").Replace("\r", "").Replace("\n", "").Replace("\t", " ");
-                    sb.Append(dom).Append('\t')
-                      .Append(includeSub).Append('\t')
-                      .Append(path).Append('\t')
-                      .Append(sec).Append('\t')
-                      .Append(exp).Append('\t')
-                      .Append(c.Name).Append('\t')
-                      .Append(safeVal).AppendLine();
-
-                    if (alsoPopulateJar != null)
-                    {
-                        try
-                        {
-                            alsoPopulateJar.Add(new Cookie(c.Name, c.Value ?? "", path, dom));
-                        }
-                        catch { }
-                    }
-                }
-
-                File.WriteAllText(cookieFile, sb.ToString(), new UTF8Encoding(false));
-                ownerForm.RegisterEphemeralCookieFile(cookieFile);
-                return cookieFile;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private async Task<Dictionary<string, string>> PrefetchInPageSubResourcesAsync()
-        {
-            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            try
-            {
-                // Use DevTools Runtime.evaluate with awaitPromise=true so in-page XHRs (/media/mp4, get_media, master.m3u8) run with full browser session
-                string jsExpr =
-                    "(async function(){ try { " +
-                    "var out = {}; var urls = []; " +
-                    "for (var k in window) { " +
-                    "  if (k.indexOf('flashvars_') === 0 && window[k] && Array.isArray(window[k].mediaDefinitions)) { " +
-                    "    var mds = window[k].mediaDefinitions; " +
-                    "    for (var i = 0; i < mds.length; i++) { " +
-                    "      var u = mds[i] && mds[i].videoUrl; " +
-                    "      if (u && typeof u === 'string') urls.push(u); " +
-                    "    } " +
-                    "  } " +
-                    "} " +
-                    "for (var j = 0; j < Math.min(urls.length, 6); j++) { " +
-                    "  try { " +
-                    "    var full = new URL(urls[j], location.href).href; " +
-                    "    if (full.indexOf('/media/mp4') >= 0 || full.indexOf('get_media') >= 0 || full.indexOf('.m3u8') >= 0) { " +
-                    "      var r = await fetch(full, { credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } }); " +
-                    "      if (r.ok) out[full] = await r.text(); " +
-                    "    } " +
-                    "  } catch(e2) {} " +
-                    "} " +
-                    "return JSON.stringify(out); " +
-                    "} catch(e) { return '{}'; } })()";
-
-                var payloadObj = new Dictionary<string, object>
-                {
-                    { "expression", jsExpr },
-                    { "awaitPromise", true },
-                    { "returnByValue", true }
-                };
-                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-                string cdpRes = await webView.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", ser.Serialize(payloadObj));
-                if (!string.IsNullOrEmpty(cdpRes))
-                {
-                    var root = ser.Deserialize<Dictionary<string, object>>(cdpRes);
-                    if (root != null && root.ContainsKey("result"))
-                    {
-                        var resObj = root["result"] as Dictionary<string, object>;
-                        if (resObj != null && resObj.ContainsKey("value") && resObj["value"] != null)
-                        {
-                            string innerJson = resObj["value"].ToString();
-                            var parsedMap = ser.Deserialize<Dictionary<string, object>>(innerJson);
-                            if (parsedMap != null)
-                            {
-                                foreach (var kv in parsedMap)
-                                {
-                                    if (kv.Value != null) dict[kv.Key] = kv.Value.ToString();
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-            return dict;
-        }
-
-        private async Task GrabCurrentPageMediaAsync(bool autoStartDownload)
-        {
-            if (!isWebViewReady || isGrabbing || webView == null || webView.CoreWebView2 == null) return;
-            isGrabbing = true;
-            btnDownloadNow.Enabled = false;
-            btnLoadQualities.Enabled = false;
-            lblStatus.ForeColor = Color.FromArgb(255, 215, 110);
-            lblStatus.Text = "⏳ Extracting video streams & qualities from current page...";
-
-            try
-            {
-                string pageUrl = webView.Source != null ? webView.Source.ToString() : (txtAddress.Text ?? "").Trim();
-                if (string.IsNullOrWhiteSpace(pageUrl) || !pageUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                {
-                    MessageBox.Show("Please open a valid video page first.", "Built-in Browser", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-
-                string userAgent = webView.CoreWebView2.Settings.UserAgent;
-                var liveCookieJar = new CookieContainer();
-                string cookieFile = await ExportLiveCookiesToTempNetscapeFileAsync(liveCookieJar);
-
-                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-                string rawOuter = await webView.CoreWebView2.ExecuteScriptAsync("document.documentElement ? document.documentElement.outerHTML : ''");
-                string html = "";
-                try { html = ser.Deserialize<string>(rawOuter) ?? ""; } catch { html = rawOuter ?? ""; }
-
-                string rawLiveSrcs = await webView.CoreWebView2.ExecuteScriptAsync(
-                    "(function(){ try { var a=[]; var vs=document.querySelectorAll('video, video source'); " +
-                    "for(var i=0;i<vs.length;i++){ var s=vs[i].currentSrc||vs[i].src||''; if(s.indexOf('http')===0) a.push(s); } " +
-                    "return JSON.stringify(a); } catch(e){ return '[]'; } })()");
-                var liveVideoSrcs = new List<string>();
-                try
-                {
-                    string arrJson = ser.Deserialize<string>(rawLiveSrcs) ?? "[]";
-                    var arr = ser.Deserialize<System.Collections.ArrayList>(arrJson);
-                    if (arr != null)
-                    {
-                        foreach (var item in arr)
-                        {
-                            if (item != null) liveVideoSrcs.Add(item.ToString());
-                        }
-                    }
-                }
-                catch { }
-
-                Dictionary<string, string> inPageSubPayloads = await PrefetchInPageSubResourcesAsync();
-
-                List<string> sniffedSnapshot;
-                lock (sniffLock)
-                {
-                    sniffedSnapshot = sniffedMediaUrls.ToList();
-                }
-
-                string docTitle = webView.CoreWebView2.DocumentTitle ?? "";
-                SocialPlatform platform = ownerForm.DetectPlatform(pageUrl);
-
-                MediaMetadata meta = await Task.Run(() =>
-                {
-                    Func<string, string> fetchSubWithLiveSession = subUrl =>
-                    {
-                        if (string.IsNullOrWhiteSpace(subUrl)) return null;
-                        string pre;
-                        if (inPageSubPayloads.TryGetValue(subUrl, out pre) && !string.IsNullOrEmpty(pre))
-                        {
-                            return pre;
-                        }
-                        try
-                        {
-                            var req = (HttpWebRequest)WebRequest.Create(subUrl);
-                            req.Method = "GET";
-                            req.UserAgent = !string.IsNullOrWhiteSpace(userAgent)
-                                ? userAgent
-                                : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-                            req.Referer = pageUrl;
-                            req.CookieContainer = liveCookieJar;
-                            if (subUrl.Contains("/media/") || subUrl.Contains("get_media") || subUrl.Contains("/xhr/video/"))
-                            {
-                                req.Headers.Add("X-Requested-With", "XMLHttpRequest");
-                            }
-                            req.Timeout = 15000;
-                            using (var resp = (HttpWebResponse)req.GetResponse())
-                            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                            {
-                                return sr.ReadToEnd();
-                            }
-                        }
-                        catch
-                        {
-                            return null;
-                        }
-                    };
-
-                    MediaMetadata m = null;
-                    bool preferYtDlpFirst =
-                        platform == SocialPlatform.YouTube ||
-                        platform == SocialPlatform.Facebook ||
-                        platform == SocialPlatform.Instagram ||
-                        platform == SocialPlatform.TwitterX ||
-                        platform == SocialPlatform.Threads ||
-                        platform == SocialPlatform.LinkedIn;
-
-                    if (preferYtDlpFirst)
-                    {
-                        m = ownerForm.RunYtDlpJsonWithCookieFile(pageUrl, platform, cookieFile, userAgent);
-                    }
-
-                    if (m == null && !string.IsNullOrWhiteSpace(html))
-                    {
-                        m = MainForm.ParseUniversalWebHtml(pageUrl, pageUrl, platform, html, fetchSubWithLiveSession);
-                    }
-
-                    // Merge any live <video src> or passively sniffed .m3u8 / .mp4 streams if DOM parser didn't find streams
-                    if (m == null)
-                    {
-                        var merged = new Dictionary<int, string>();
-                        var candidates = new List<string>();
-                        candidates.AddRange(liveVideoSrcs);
-                        candidates.AddRange(sniffedSnapshot);
-                        foreach (string cu in candidates)
-                        {
-                            if (string.IsNullOrWhiteSpace(cu) || !cu.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
-                            var hm = Regex.Match(cu, @"(2160|1440|1080|720|480|360|240)[pP_]", RegexOptions.IgnoreCase);
-                            int h = hm.Success ? int.Parse(hm.Groups[1].Value) : (cu.IndexOf(".m3u8", StringComparison.OrdinalIgnoreCase) >= 0 ? 1080 : 720);
-                            if (!merged.ContainsKey(h)) merged[h] = cu;
-                        }
-                        if (merged.Count > 0)
-                        {
-                            var heights = merged.Keys.OrderByDescending(k => k).ToList();
-                            m = new MediaMetadata
-                            {
-                                Url = merged[heights[0]],
-                                RawInputUrl = pageUrl,
-                                Platform = platform,
-                                Title = !string.IsNullOrWhiteSpace(docTitle) ? docTitle.Trim() : "Browser Video",
-                                Uploader = "Web Video",
-                                VideoHeights = heights,
-                                StreamByHeight = merged
-                            };
-                        }
-                    }
-
-                    if (m == null && !preferYtDlpFirst)
-                    {
-                        m = ownerForm.RunYtDlpJsonWithCookieFile(pageUrl, platform, cookieFile, userAgent);
-                    }
-
-                    if (m != null)
-                    {
-                        m.RawInputUrl = pageUrl;
-                        m.CookieFilePath = cookieFile;
-                        m.CustomUserAgent = userAgent;
-                        if (string.IsNullOrWhiteSpace(m.Title) && !string.IsNullOrWhiteSpace(docTitle))
-                        {
-                            m.Title = docTitle.Trim();
-                        }
-                    }
-                    return m;
-                });
-
-                if (meta != null)
-                {
-                    ownerForm.ReceiveMediaFromBuiltInBrowser(meta, autoStartDownload);
-                    lblStatus.ForeColor = Color.FromArgb(110, 240, 165);
-                    lblStatus.Text = autoStartDownload
-                        ? ("✅ Download started in queue: " + meta.Title)
-                        : ("✅ Qualities loaded in WeLoad main window: " + meta.Title);
-                }
-                else
-                {
-                    lblStatus.ForeColor = Color.FromArgb(255, 145, 145);
-                    lblStatus.Text = "⚠ No video stream found yet — Play or wait for the video player to appear, then click '⬇ Download Video'.";
-                    MessageBox.Show(
-                        "No video stream was detected on this page yet.\n\nMake sure the video page has finished loading (or tap Play on the video player once), then click '⬇ Download Video' again.",
-                        "Video Not Ready Yet",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Information);
-                }
-            }
-            finally
-            {
-                isGrabbing = false;
-                if (!IsDisposed)
-                {
-                    btnDownloadNow.Enabled = true;
-                    btnLoadQualities.Enabled = true;
-                }
-            }
-        }
-
-        protected override void OnFormClosed(FormClosedEventArgs e)
-        {
-            try { if (probeTimer != null) probeTimer.Stop(); } catch { }
-            try
-            {
-                if (webView != null)
-                {
-                    webView.Dispose();
-                    webView = null;
-                }
-            }
-            catch { }
-
-            string dirToClean = tempUserDataDir;
-            Task.Run(() =>
-            {
-                for (int i = 0; i < 6; i++)
-                {
-                    Thread.Sleep(600);
-                    try
-                    {
-                        if (Directory.Exists(dirToClean))
-                        {
-                            Directory.Delete(dirToClean, true);
-                        }
-                        break;
-                    }
-                    catch { }
-                }
-            });
-
-            base.OnFormClosed(e);
         }
     }
 }
