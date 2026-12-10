@@ -152,14 +152,17 @@ class BrowserTabManager(private val activityContext: Context) {
 
   init {
     restoreBookmarksFromPrefs()
-    restoreHistoryFromPrefs()
-    restoreTabsFromPrefs()
-    if (tabs.isEmpty()) {
-      createNewTab(
-        url = DEFAULT_HOME_URL,
-        selectImmediately = true,
-      )
+    // Start fresh on every app launch: clear WebView cache/storage and open a clean home tab
+    runCatching {
+      android.webkit.WebStorage.getInstance().deleteAllData()
+      CookieManager.getInstance().removeAllCookies(null)
+      CookieManager.getInstance().flush()
     }
+    prefs.edit().remove("tabs_json").remove("active_tab_id").apply()
+    createNewTab(
+      url = DEFAULT_HOME_URL,
+      selectImmediately = true,
+    )
   }
 
   val activeTab: BrowserTabSession?
@@ -429,10 +432,15 @@ class BrowserTabManager(private val activityContext: Context) {
     runCatching { streamExpandExecutor.shutdownNow() }
     tabs.forEach { t ->
       runCatching {
+        t.webView.clearCache(true)
+        t.webView.clearFormData()
         webViewContainer.removeView(t.webView)
         t.webView.stopLoading()
         t.webView.destroy()
       }
+    }
+    runCatching {
+      android.webkit.WebStorage.getInstance().deleteAllData()
     }
     tabs.clear()
   }
@@ -574,9 +582,9 @@ class BrowserTabManager(private val activityContext: Context) {
       javaScriptEnabled = true
       domStorageEnabled = true
       @Suppress("DEPRECATION")
-      databaseEnabled = true
+      databaseEnabled = false
       loadsImagesAutomatically = true
-      cacheMode = WebSettings.LOAD_DEFAULT
+      cacheMode = WebSettings.LOAD_NO_CACHE
       userAgentString = WebViewExtractorEngine.DEFAULT_MOBILE_UA
       useWideViewPort = true
       loadWithOverviewMode = true
@@ -588,6 +596,10 @@ class BrowserTabManager(private val activityContext: Context) {
       setSupportMultipleWindows(true)
       javaScriptCanOpenWindowsAutomatically = false
     }
+
+    wv.clearCache(true)
+    wv.clearFormData()
+    wv.clearHistory()
 
     wv.setOnLongClickListener { view ->
       val webView = view as? WebView ?: return@setOnLongClickListener false
