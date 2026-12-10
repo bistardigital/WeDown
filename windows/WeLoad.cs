@@ -2543,12 +2543,13 @@ namespace WeLoadWindows
 
                 if (firstEx != null)
                 {
-                    // Auto-retry with installed browser cookies (FB / IG / Social sites)
+                    // Auto-retry with installed browser cookies & generic access cookie header on non-YouTube sites
                     if (!token.IsCancellationRequested && (useCookies || platform != SocialPlatform.YouTube))
                     {
                         string fallbackCookieArg = useCookies ? "" : ("--cookies-from-browser " + browserName);
-                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} \"{2}\"",
-                            single ? "--no-playlist" : "", fallbackCookieArg, url);
+                        string genericCookieHeader = "--add-header \"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; age_pass=1; platform=pc\"";
+                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} {2} \"{3}\"",
+                            single ? "--no-playlist" : "", fallbackCookieArg, genericCookieHeader, url);
                         try
                         {
                             jsonOut = await Task.Run(() => RunCommandCaptureStdout(YtDlpPath, fallbackArgs, token), token);
@@ -3271,6 +3272,11 @@ namespace WeLoadWindows
                 args.Add("--user-agent");
                 args.Add("\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36\"");
             }
+            else if (job.Platform == SocialPlatform.TikTokOrOther)
+            {
+                args.Add("--add-header");
+                args.Add("\"Cookie:age_verified=1; accessAgeDisclaimerPH=1; accessAgeDisclaimerUK=1; age_pass=1; platform=pc\"");
+            }
 
             bool hasFfmpeg = HasFfmpegAvailable();
             if (File.Exists(FfmpegPath))
@@ -3554,6 +3560,39 @@ namespace WeLoadWindows
             }
         }
 
+        internal static string ExtractBalancedJsonArrayAfterKey(string text, string key)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(key)) return null;
+            var m = Regex.Match(text, "\"" + Regex.Escape(key) + @"""\s*:\s*\[");
+            if (!m.Success) return null;
+            int openIdx = text.IndexOf('[', m.Index);
+            if (openIdx < 0) return null;
+            int depth = 0;
+            bool inStr = false;
+            bool esc = false;
+            for (int i = openIdx; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (inStr)
+                {
+                    if (esc) esc = false;
+                    else if (c == '\\') esc = true;
+                    else if (c == '"') inStr = false;
+                }
+                else
+                {
+                    if (c == '"') inStr = true;
+                    else if (c == '[') depth++;
+                    else if (c == ']')
+                    {
+                        depth--;
+                        if (depth == 0) return text.Substring(openIdx, i - openIdx + 1);
+                    }
+                }
+            }
+            return null;
+        }
+
         internal static long ParseIso8601DurationSec(string iso)
         {
             if (string.IsNullOrWhiteSpace(iso)) return 0;
@@ -3683,6 +3722,91 @@ namespace WeLoadWindows
                 if (arrM.Success && !qualityMap.ContainsKey(h)) qualityMap[h] = UnescapeJsonUrl(arrM.Groups[1].Value);
                 var mp4M = Regex.Match(html, string.Format(@"""{0}p""\s*:\s*""(https?:[^""]+\.mp4[^""]*)""", h), RegexOptions.IgnoreCase);
                 if (mp4M.Success && !qualityMap.ContainsKey(h)) qualityMap[h] = UnescapeJsonUrl(mp4M.Groups[1].Value);
+            }
+
+            // 1b. Generic balanced mediaDefinitions JSON array (MP4 & HLS master playlists)
+            string mdJson = ExtractBalancedJsonArrayAfterKey(html, "mediaDefinitions");
+            if (!string.IsNullOrEmpty(mdJson))
+            {
+                try
+                {
+                    var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                    var mdArr = ser.Deserialize<System.Collections.ArrayList>(mdJson);
+                    if (mdArr != null)
+                    {
+                        foreach (var itemObj in mdArr)
+                        {
+                            var md = itemObj as Dictionary<string, object>;
+                            if (md == null) continue;
+                            string fmt = md.ContainsKey("format") && md["format"] != null ? md["format"].ToString().ToLowerInvariant() : "";
+                            string vUrl = md.ContainsKey("videoUrl") && md["videoUrl"] != null ? md["videoUrl"].ToString() : "";
+                            if (string.IsNullOrEmpty(vUrl)) continue;
+                            int qHeight = 0;
+                            if (md.ContainsKey("quality") && md["quality"] != null && !(md["quality"] is System.Collections.ArrayList))
+                            {
+                                var qDigits = Regex.Match(md["quality"].ToString(), @"\d{3,4}");
+                                if (qDigits.Success) int.TryParse(qDigits.Value, out qHeight);
+                            }
+                            if (fmt == "mp4" && (vUrl.Contains("/media/mp4") || vUrl.Contains("get_media")) && fetchSubPage != null)
+                            {
+                                string resolvedEp = ResolveRelativeWebUrl(pageUrl, vUrl);
+                                string subJson = !string.IsNullOrEmpty(resolvedEp) ? fetchSubPage(resolvedEp) : null;
+                                if (!string.IsNullOrEmpty(subJson) && subJson.TrimStart().StartsWith("["))
+                                {
+                                    var subArr = ser.Deserialize<System.Collections.ArrayList>(subJson);
+                                    if (subArr != null)
+                                    {
+                                        foreach (var subItem in subArr)
+                                        {
+                                            var sd = subItem as Dictionary<string, object>;
+                                            if (sd == null || !sd.ContainsKey("videoUrl") || sd["videoUrl"] == null) continue;
+                                            string direct = sd["videoUrl"].ToString();
+                                            int sh = 720;
+                                            if (sd.ContainsKey("height") && sd["height"] != null) int.TryParse(sd["height"].ToString(), out sh);
+                                            else if (sd.ContainsKey("quality") && sd["quality"] != null) int.TryParse(Regex.Replace(sd["quality"].ToString(), @"\D", ""), out sh);
+                                            if (direct.StartsWith("http", StringComparison.OrdinalIgnoreCase) && sh >= 144)
+                                                qualityMap[sh] = direct;
+                                        }
+                                    }
+                                }
+                            }
+                            else if (fmt == "hls")
+                            {
+                                string fullHls = ResolveRelativeWebUrl(pageUrl, vUrl);
+                                if (!string.IsNullOrEmpty(fullHls))
+                                {
+                                    int fh = qHeight >= 144 ? qHeight : 1080;
+                                    if (!qualityMap.ContainsKey(fh)) qualityMap[fh] = fullHls;
+                                }
+                            }
+                            else if (qHeight >= 144 && vUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !qualityMap.ContainsKey(qHeight))
+                            {
+                                qualityMap[qHeight] = vUrl;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // 1c. Generic KVS player variables (function/0/ stripping)
+            Tuple<string, int>[] kvsKeys = new Tuple<string, int>[]
+            {
+                Tuple.Create("video_alt_url3", 2160),
+                Tuple.Create("video_alt_url2", 1080),
+                Tuple.Create("video_alt_url", 720),
+                Tuple.Create("video_url", 480)
+            };
+            foreach (var kv in kvsKeys)
+            {
+                var km = Regex.Match(html, @"\b" + kv.Item1 + @"\s*:\s*['""]([^'""]+)['""]", RegexOptions.IgnoreCase);
+                if (!km.Success) continue;
+                string rawKvs = UnescapeJsonUrl(km.Groups[1].Value);
+                if (rawKvs.StartsWith("function/0/", StringComparison.OrdinalIgnoreCase))
+                    rawKvs = rawKvs.Substring("function/0/".Length);
+                string resolvedKvs = ResolveRelativeWebUrl(pageUrl, rawKvs);
+                if (!string.IsNullOrEmpty(resolvedKvs) && !qualityMap.ContainsKey(kv.Item2))
+                    qualityMap[kv.Item2] = resolvedKvs;
             }
 
             // 2. JSON-LD VideoObject + JS player quality objects (including protocol-relative //cdn...)
