@@ -4723,30 +4723,46 @@ namespace WeLoadWindows
                 Directory.CreateDirectory(tempProfile);
                 try
                 {
-                    var psi = new ProcessStartInfo
+                    Func<int, string> runDump = budgetMs =>
                     {
-                        FileName = browserExe,
-                        Arguments = string.Format(
-                            "--headless=new --disable-gpu --no-first-run --no-default-browser-check --mute-audio --virtual-time-budget=4500 --user-data-dir=\"{0}\" --dump-dom \"{1}\"",
-                            tempProfile, pageUrl),
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        CreateNoWindow = true,
-                        StandardOutputEncoding = Encoding.UTF8
-                    };
-                    using (var p = Process.Start(psi))
-                    {
-                        var sb = new StringBuilder();
-                        p.OutputDataReceived += (s, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
-                        p.BeginOutputReadLine();
-                        if (!p.WaitForExit(14000))
+                        var psi = new ProcessStartInfo
                         {
-                            KillProcessTree(p);
+                            FileName = browserExe,
+                            Arguments = string.Format(
+                                "--headless=new --disable-gpu --no-first-run --no-default-browser-check --mute-audio --user-agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36\" --virtual-time-budget={0} --user-data-dir=\"{1}\" --dump-dom \"{2}\"",
+                                budgetMs, tempProfile, pageUrl),
+                            UseShellExecute = false,
+                            RedirectStandardOutput = true,
+                            RedirectStandardError = true,
+                            CreateNoWindow = true,
+                            StandardOutputEncoding = Encoding.UTF8
+                        };
+                        using (var p = Process.Start(psi))
+                        {
+                            var sb = new StringBuilder();
+                            p.OutputDataReceived += (s, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
+                            p.BeginOutputReadLine();
+                            if (!p.WaitForExit(18000))
+                            {
+                                KillProcessTree(p);
+                            }
+                            return sb.ToString();
                         }
-                        string dom = sb.ToString();
-                        return dom.Length > 128 ? dom : null;
+                    };
+
+                    string dom = runDump(7000);
+                    // If the first pass hit a JS cookie challenge (e.g., RNKEY / document.cookie reload), run a 2nd pass reusing the same profile cookies
+                    bool looksLikeChallenge = string.IsNullOrWhiteSpace(dom) ||
+                        (dom.IndexOf("mediaDefinitions", StringComparison.OrdinalIgnoreCase) < 0 &&
+                         dom.IndexOf("<video", StringComparison.OrdinalIgnoreCase) < 0 &&
+                         (dom.Length < 12000 || dom.IndexOf("document.cookie", StringComparison.OrdinalIgnoreCase) >= 0 || dom.IndexOf("RNKEY", StringComparison.OrdinalIgnoreCase) >= 0));
+                    if (looksLikeChallenge)
+                    {
+                        string dom2 = runDump(9000);
+                        if (!string.IsNullOrWhiteSpace(dom2) && dom2.Length >= (dom ?? "").Length)
+                            dom = dom2;
                     }
+                    return !string.IsNullOrWhiteSpace(dom) && dom.Length > 128 ? dom : null;
                 }
                 finally
                 {
