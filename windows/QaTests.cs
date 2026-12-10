@@ -269,6 +269,8 @@ namespace WeLoadWindows
                 AssertTrue(!form.IsSingleVideoUrl("https://www.youtube.com/playlist?list=PL1234567890", SocialPlatform.YouTube), "YouTube /playlist?list=PL... must be playlist");
                 AssertTrue(!form.IsSingleVideoUrl("https://music.youtube.com/playlist?list=OLAK5uy_12345", SocialPlatform.YouTube), "YT Music OLAK5uy_ album must be playlist");
                 AssertTrue(!form.IsSingleVideoUrl("https://music.youtube.com/browse/MPREb_12345", SocialPlatform.YouTube), "YT Music MPREb_ album must be playlist");
+                AssertTrue(!form.IsSingleVideoUrl("https://music.youtube.com/@HIGHWAYBD", SocialPlatform.YouTube), "YT Music @handle artist must be playlist");
+                AssertTrue(!form.IsSingleVideoUrl("https://www.youtube.com/channel/UC1234567890", SocialPlatform.YouTube), "YouTube /channel/ must be playlist");
                 AssertTrue(!form.IsSingleVideoUrl("https://soundcloud.com/artist/sets/my-album", SocialPlatform.TikTokOrOther), "SoundCloud /sets/ must be playlist");
                 AssertTrue(!form.IsSingleVideoUrl("https://artist.bandcamp.com/album/my-lp", SocialPlatform.TikTokOrOther), "Bandcamp /album/ must be playlist");
 

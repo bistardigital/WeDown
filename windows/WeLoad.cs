@@ -2378,7 +2378,8 @@ namespace WeLoadWindows
         {
             string u = (url ?? "").ToLowerInvariant();
             if (u.Contains("/sets/") || u.Contains("/album/") || u.Contains("/playlist") ||
-                u.Contains("/browse/mpreb_") || u.Contains("/browse/vl"))
+                u.Contains("/browse/") || u.Contains("/channel/") || u.Contains("/@") ||
+                u.Contains("/c/") || u.Contains("/user/"))
             {
                 return false;
             }
@@ -2640,32 +2641,47 @@ namespace WeLoadWindows
                 {
                     meta.IsPlaylist = true;
                     bool isYtMusic = (rawUrl ?? "").IndexOf("music.youtube.com", StringComparison.OrdinalIgnoreCase) >= 0;
-                    foreach (var itemObj in rawEntries)
-                    {
-                        var e = itemObj as Dictionary<string, object>;
-                        if (e == null) continue;
-                        string id = GetStr(e, "id");
-                        string eTitle = GetStr(e, "title") ?? (defaultPlatformName + " " + (meta.Entries.Count + 1));
-                        if (eTitle == "[Private video]" || eTitle == "[Deleted video]")
-                            continue;
-                        string entryUrl = GetStr(e, "url");
-                        if (string.IsNullOrWhiteSpace(entryUrl) || !entryUrl.StartsWith("http"))
-                        {
-                            string ytHost = isYtMusic ? "https://music.youtube.com/watch?v=" : "https://www.youtube.com/watch?v=";
-                            entryUrl = GetStr(e, "webpage_url") ?? (!string.IsNullOrWhiteSpace(id) && platform == SocialPlatform.YouTube ? ytHost + id : url);
-                        }
-                        if (string.IsNullOrWhiteSpace(entryUrl)) continue;
+                    var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                        meta.Entries.Add(new PlaylistEntryItem
+                    Action<System.Collections.ArrayList> collectEntries = null;
+                    collectEntries = list =>
+                    {
+                        if (list == null) return;
+                        foreach (var itemObj in list)
                         {
-                            Id = id,
-                            Title = eTitle,
-                            Url = entryUrl,
-                            DurationSec = GetLong(e, "duration"),
-                            Uploader = GetStr(e, "uploader") ?? GetStr(e, "channel") ?? meta.Uploader,
-                            Thumbnail = GetStr(e, "thumbnail") ?? ExtractLastThumbnail(e)
-                        });
-                    }
+                            var e = itemObj as Dictionary<string, object>;
+                            if (e == null) continue;
+                            // Flatten nested channel/artist tabs (e.g. Videos / Releases / Shorts tabs from youtube.com/@handle)
+                            if (e.ContainsKey("entries") && e["entries"] is System.Collections.ArrayList)
+                            {
+                                collectEntries(e["entries"] as System.Collections.ArrayList);
+                                continue;
+                            }
+                            string id = GetStr(e, "id");
+                            string eTitle = GetStr(e, "title") ?? (defaultPlatformName + " " + (meta.Entries.Count + 1));
+                            if (eTitle == "[Private video]" || eTitle == "[Deleted video]")
+                                continue;
+                            string entryUrl = GetStr(e, "url");
+                            if (string.IsNullOrWhiteSpace(entryUrl) || !entryUrl.StartsWith("http"))
+                            {
+                                string ytHost = isYtMusic ? "https://music.youtube.com/watch?v=" : "https://www.youtube.com/watch?v=";
+                                entryUrl = GetStr(e, "webpage_url") ?? (!string.IsNullOrWhiteSpace(id) && platform == SocialPlatform.YouTube ? ytHost + id : url);
+                            }
+                            if (string.IsNullOrWhiteSpace(entryUrl) || !seenUrls.Add(entryUrl)) continue;
+
+                            meta.Entries.Add(new PlaylistEntryItem
+                            {
+                                Id = id,
+                                Title = eTitle,
+                                Url = entryUrl,
+                                DurationSec = GetLong(e, "duration"),
+                                Uploader = GetStr(e, "uploader") ?? GetStr(e, "channel") ?? meta.Uploader,
+                                Thumbnail = GetStr(e, "thumbnail") ?? ExtractLastThumbnail(e)
+                            });
+                        }
+                    };
+
+                    collectEntries(rawEntries);
                     if (string.IsNullOrWhiteSpace(meta.Thumbnail) && meta.Entries.Count > 0)
                     {
                         meta.Thumbnail = meta.Entries[0].Thumbnail;
