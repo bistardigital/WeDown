@@ -169,9 +169,9 @@ namespace WeLoadWindows
                     { "btn_update_engine", "🔄 Update Engine" },
                     { "engine_checking", "Checking engine..." },
                     { "auto_grab_chk", "⚡ Auto-grab & download copied links" },
-                    { "cookies_chk", "Use Browser Cookies (for private/login videos):" },
+                    { "cookies_chk", "Browser Cookies (private/login):" },
                     { "prompt_unified", "🔗 Paste Any Playlist, YT Music, Spotify, Audio, Social, Web or Multiple Batch Links:" },
-                    { "chk_mix", "Load full playlist for YouTube Radio Mix (&list=RD...)" },
+                    { "chk_mix", "Full YT Mix Playlist (&list=RD...)" },
                     { "btn_paste", "📋 Paste" },
                     { "btn_search", "🔍 Search" },
                     { "btn_batch_download", "⚡ Batch Download" },
@@ -247,9 +247,9 @@ namespace WeLoadWindows
                     { "btn_update_engine", "🔄 ইঞ্জিন আপডেট" },
                     { "engine_checking", "ইঞ্জিন চেক করা হচ্ছে..." },
                     { "auto_grab_chk", "⚡ লিংক কপি করলেই অটো-ডাউনলোড হবে" },
-                    { "cookies_chk", "Browser কুকিজ (প্রাইভেট/লগইন ভিডিওর জন্য):" },
+                    { "cookies_chk", "Browser কুকিজ (প্রাইভেট/লগইন):" },
                     { "prompt_unified", "🔗 যেকোনো সোশ্যাল মিডিয়া লিংক পেস্ট বা কপি করুন (YouTube, FB, IG, Threads, LinkedIn, X, TikTok):" },
-                    { "chk_mix", "YouTube Radio Mix (&list=RD...) পুরো প্লেলিস্ট লোড করুন" },
+                    { "chk_mix", "YT Mix (&list=RD...) পুরো প্লেলিস্ট" },
                     { "btn_paste", "📋 পেস্ট" },
                     { "btn_search", "🔍 খুঁজুন (Search)" },
                     { "btn_batch_download", "⚡ একসাথে ডাউনলোড" },
@@ -1410,6 +1410,9 @@ namespace WeLoadWindows
             };
             pnlUrlCard.Controls.Add(chkAllowMixPlaylist);
 
+            pnlUrlCard.Resize += (s, e) => LayoutTopOptionRow();
+            LayoutTopOptionRow();
+
             lblUrlPrompt = new Label
             {
                 Text = I18n.T("prompt_unified"),
@@ -2405,6 +2408,25 @@ namespace WeLoadWindows
             lblMon3.Text = I18n.T("mon_target_url");
             chkMonFirstDl.Text = I18n.T("mon_chk_first");
             btnMonSave.Text = I18n.T("mon_btn_save");
+            LayoutTopOptionRow();
+        }
+
+        private void LayoutTopOptionRow()
+        {
+            if (chkAutoClipboard == null || chkUseBrowserCookies == null || cmbCookieBrowser == null || btnBrowseCookiesTxt == null || chkAllowMixPlaylist == null)
+                return;
+            int yText = 13;
+            int yCtrl = 10;
+            int x = 16;
+            chkAutoClipboard.Location = new Point(x, yText);
+            x = chkAutoClipboard.Right + 14;
+            chkUseBrowserCookies.Location = new Point(x, yText);
+            x = chkUseBrowserCookies.Right + 6;
+            cmbCookieBrowser.Location = new Point(x, yCtrl);
+            x = cmbCookieBrowser.Right + 6;
+            btnBrowseCookiesTxt.Location = new Point(x, yCtrl);
+            x = btnBrowseCookiesTxt.Right + 12;
+            chkAllowMixPlaylist.Location = new Point(x, yText);
         }
 
         private void InitClipboardAutoGrabTimer()
@@ -2428,7 +2450,7 @@ namespace WeLoadWindows
                 {
                     if (!Clipboard.ContainsText()) return;
                     string raw = Clipboard.GetText();
-                    string url = ExtractSupportedUrlFromText(raw);
+                    string url = ExtractSupportedUrlFromText(raw, true);
                     if (string.IsNullOrEmpty(url)) return;
                     if (string.Equals(url, lastAutoGrabbedUrl, StringComparison.OrdinalIgnoreCase)) return;
 
@@ -2455,14 +2477,34 @@ namespace WeLoadWindows
                    clean.EndsWith(".wav") || clean.EndsWith(".opus") || clean.EndsWith(".ogg") || clean.EndsWith(".aac");
         }
 
-        internal string ExtractSupportedUrlFromText(string text)
+        private static readonly string[] NonMediaWebHosts = new string[]
+        {
+            "wa.me", "whatsapp.com", "t.me", "telegram.me",
+            "github.com", "gitlab.com", "bitbucket.org",
+            "google.com", "docs.google.com", "drive.google.com",
+            "duckduckgo.com", "bing.com", "localhost", "127.0.0.1"
+        };
+
+        private static bool IsExplicitNonMediaHost(string host)
+        {
+            if (string.IsNullOrWhiteSpace(host)) return false;
+            string h = host.ToLowerInvariant();
+            for (int i = 0; i < NonMediaWebHosts.Length; i++)
+            {
+                string nh = NonMediaWebHosts[i];
+                if (h == nh || h.EndsWith("." + nh)) return true;
+            }
+            return false;
+        }
+
+        internal string ExtractSupportedUrlFromText(string text, bool strictMediaOnly = false)
         {
             if (string.IsNullOrWhiteSpace(text)) return null;
             var m = Regex.Match(text, @"https?://\S+", RegexOptions.IgnoreCase);
             string u = null;
             if (m.Success)
             {
-                u = m.Value.TrimEnd('.', ',', ')', ']', '"', '\'', ';', '>');
+                u = m.Value.TrimEnd('.', ',', ')', ']', '"', '\'', ';', '>', '`');
                 if (u.StartsWith("HTTP://", StringComparison.Ordinal) || u.StartsWith("Http://", StringComparison.Ordinal))
                     u = "http://" + u.Substring(7);
                 else if (u.StartsWith("HTTPS://", StringComparison.Ordinal) || u.StartsWith("Https://", StringComparison.Ordinal))
@@ -2476,7 +2518,7 @@ namespace WeLoadWindows
                     RegexOptions.IgnoreCase);
                 if (bareMatch.Success)
                 {
-                    u = "https://" + bareMatch.Groups[1].Value.TrimEnd('.', ',', ')', ']', '"', '\'', ';', '>');
+                    u = "https://" + bareMatch.Groups[1].Value.TrimEnd('.', ',', ')', ']', '"', '\'', ';', '>', '`');
                 }
             }
             if (string.IsNullOrEmpty(u)) return null;
@@ -2486,6 +2528,19 @@ namespace WeLoadWindows
             if (cleanPath.EndsWith(".mp4") || cleanPath.EndsWith(".m3u8") || cleanPath.EndsWith(".webm") || cleanPath.EndsWith(".mov") || cleanPath.EndsWith(".mkv") ||
                 IsAudioCentricUrl(u))
                 return u;
+
+            string host = "";
+            string absPath = "";
+            try
+            {
+                var uri = new Uri(u);
+                host = uri.Host ?? "";
+                absPath = uri.AbsolutePath ?? "";
+            }
+            catch { return null; }
+
+            if (IsExplicitNonMediaHost(host)) return null;
+
             string[] hosts = new string[]
             {
                 "youtube.com/", "youtu.be/", "music.youtube.com/",
@@ -2504,20 +2559,21 @@ namespace WeLoadWindows
             {
                 if (low.Contains(h)) return u;
             }
-            if (low.Contains("/video") || low.Contains("/watch") || low.Contains("/reel") || low.Contains("/shorts/") || low.Contains("/embed/") || low.Contains("viewkey=") || low.Contains("/track/"))
+            if (low.Contains("/video") || low.Contains("/view_video") || low.Contains("/watch") || low.Contains("/reel") ||
+                low.Contains("/shorts/") || low.Contains("/embed/") || low.Contains("viewkey=") || low.Contains("/track/") || low.Contains("/clip/"))
             {
                 return u;
             }
-            try
+            if (!strictMediaOnly && host.Contains(".") && absPath.Length > 1)
             {
-                var uri = new Uri(u);
-                if (uri.Host.Contains(".") && uri.AbsolutePath.Length > 1 && !uri.Host.Contains("google.com"))
-                {
-                    return u;
-                }
+                return u;
             }
-            catch { }
             return null;
+        }
+
+        internal static bool IsValidYtDlpJsonOutput(string jsonOut)
+        {
+            return !string.IsNullOrWhiteSpace(jsonOut) && jsonOut.IndexOf('{') >= 0;
         }
 
         internal List<string> ExtractAllSupportedUrlsFromText(string text)
@@ -2947,7 +3003,7 @@ namespace WeLoadWindows
                 if (token.IsCancellationRequested || mySeq != Interlocked.Read(ref fetchSequence)) return;
 
                 MediaMetadata meta = null;
-                if (firstEx == null && !string.IsNullOrWhiteSpace(jsonOut) && jsonOut.Contains("{"))
+                if (firstEx == null && IsValidYtDlpJsonOutput(jsonOut))
                 {
                     int idx = jsonOut.IndexOf('{');
                     var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
@@ -2983,6 +3039,7 @@ namespace WeLoadWindows
 
                     bool needsInteractiveBrowser =
                         ex.Message.IndexOf("PhantomJS", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        ex.Message.IndexOf("Cannot parse data", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         ex.Message.IndexOf("login", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         ex.Message.IndexOf("Sign in", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         ex.Message.IndexOf("403", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -5785,11 +5842,15 @@ namespace WeLoadWindows
                         token.ThrowIfCancellationRequested();
                     }
                 }
-                if (p.ExitCode != 0 && sbOut.Length == 0)
+                string outStr = sbOut.ToString();
+                if (p.ExitCode != 0 && !MainForm.IsValidYtDlpJsonOutput(outStr))
                 {
-                    throw new Exception(sbErr.ToString().Trim());
+                    string errText = sbErr.ToString().Trim();
+                    if (string.IsNullOrEmpty(errText)) errText = outStr.Trim();
+                    if (string.IsNullOrEmpty(errText)) errText = "Process exited with code " + p.ExitCode;
+                    throw new Exception(errText);
                 }
-                return sbOut.ToString();
+                return outStr;
             }
         }
 
@@ -6276,16 +6337,18 @@ namespace WeLoadWindows
                 // Use DevTools Runtime.evaluate with awaitPromise=true so in-page XHRs (/media/mp4, get_media, master.m3u8) run with full browser session
                 string jsExpr =
                     "(async function(){ try { " +
-                    "var out = {}; var urls = []; " +
+                    "var out = {}; var urls = []; var memFlashvars = []; " +
                     "for (var k in window) { " +
-                    "  if (k.indexOf('flashvars_') === 0 && window[k] && Array.isArray(window[k].mediaDefinitions)) { " +
+                    "  if ((k.indexOf('flashvars') === 0 || (window[k] && typeof window[k] === 'object' && Array.isArray(window[k].mediaDefinitions))) && window[k] && Array.isArray(window[k].mediaDefinitions)) { " +
                     "    var mds = window[k].mediaDefinitions; " +
+                    "    memFlashvars.push({ mediaDefinitions: mds, video_title: window[k].video_title || document.title || '' }); " +
                     "    for (var i = 0; i < mds.length; i++) { " +
                     "      var u = mds[i] && mds[i].videoUrl; " +
                     "      if (u && typeof u === 'string') urls.push(u); " +
                     "    } " +
                     "  } " +
                     "} " +
+                    "if (memFlashvars.length > 0) { out['__inline_flashvars_json__'] = JSON.stringify(memFlashvars[0]); } " +
                     "for (var j = 0; j < Math.min(urls.length, 6); j++) { " +
                     "  try { " +
                     "    var full = new URL(urls[j], location.href).href; " +
@@ -6443,6 +6506,15 @@ namespace WeLoadWindows
                         m = MainForm.ParseUniversalWebHtml(pageUrl, pageUrl, platform, html, fetchSubWithLiveSession);
                     }
 
+                    if (m == null)
+                    {
+                        string inlineFlashvars;
+                        if (inPageSubPayloads.TryGetValue("__inline_flashvars_json__", out inlineFlashvars) && !string.IsNullOrWhiteSpace(inlineFlashvars))
+                        {
+                            m = MainForm.ParseUniversalWebHtml(pageUrl, pageUrl, platform, inlineFlashvars, fetchSubWithLiveSession);
+                        }
+                    }
+
                     // Merge any live <video src> or passively sniffed .m3u8 / .mp4 streams if DOM parser didn't find streams
                     if (m == null)
                     {
@@ -6453,9 +6525,13 @@ namespace WeLoadWindows
                         foreach (string cu in candidates)
                         {
                             if (string.IsNullOrWhiteSpace(cu) || !cu.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                            string lowCu = cu.ToLowerInvariant();
+                            if (lowCu.Contains(".ts?") || lowCu.EndsWith(".ts") || lowCu.Contains(".m4s") || lowCu.Contains("/seg-")) continue;
                             var hm = Regex.Match(cu, @"(2160|1440|1080|720|480|360|240)[pP_]", RegexOptions.IgnoreCase);
                             int h = hm.Success ? int.Parse(hm.Groups[1].Value) : (cu.IndexOf(".m3u8", StringComparison.OrdinalIgnoreCase) >= 0 ? 1080 : 720);
-                            if (!merged.ContainsKey(h)) merged[h] = cu;
+                            bool isMp4 = lowCu.Contains(".mp4");
+                            if (!merged.ContainsKey(h) || (isMp4 && merged[h].IndexOf(".m3u8", StringComparison.OrdinalIgnoreCase) >= 0))
+                                merged[h] = cu;
                         }
                         if (merged.Count > 0)
                         {

@@ -42,7 +42,7 @@ private val bareUrlRegex = Regex("""(?:^|\s)((?:www\.|m\.)?[a-zA-Z0-9-]+\.[a-zA-
 fun extractUrl(text: String?): String? {
   if (text.isNullOrBlank()) return null
   val trimmed = text.trim()
-  val direct = urlRegex.find(trimmed)?.value?.trimEnd('.', ',', ')', ']', '"', '\'', ';', '>')
+  val direct = urlRegex.find(trimmed)?.value?.trimEnd('.', ',', ')', ']', '"', '\'', ';', '>', '`')
   if (direct != null) {
     return when {
       direct.startsWith("HTTP://", ignoreCase = true) && !direct.startsWith("http://") ->
@@ -52,7 +52,7 @@ fun extractUrl(text: String?): String? {
       else -> direct
     }
   }
-  val bare = bareUrlRegex.find(trimmed)?.groupValues?.get(1)?.trimEnd('.', ',', ')', ']', '"', '\'', ';', '>')
+  val bare = bareUrlRegex.find(trimmed)?.groupValues?.get(1)?.trimEnd('.', ',', ')', ']', '"', '\'', ';', '>', '`')
   if (bare != null) {
     return "https://$bare"
   }
@@ -64,7 +64,7 @@ fun extractAllUrls(text: String?): List<String> {
   if (text.isNullOrBlank()) return emptyList()
   val result = mutableListOf<String>()
   for (m in urlRegex.findAll(text)) {
-    val raw = m.value.trimEnd('.', ',', ')', ']', '"', '\'', ';', '>')
+    val raw = m.value.trimEnd('.', ',', ')', ']', '"', '\'', ';', '>', '`')
     val normalized = when {
       raw.startsWith("HTTP://", ignoreCase = true) && !raw.startsWith("http://") ->
         "http://" + raw.substring(7)
@@ -113,7 +113,7 @@ fun isSupportedSocialUrl(url: String?): Boolean {
   return socialHosts.any { it in u } ||
     isAudioCentricUrl(u) ||
     clean.endsWith(".mp4") || clean.endsWith(".m3u8") || clean.endsWith(".webm") || clean.endsWith(".mov") ||
-    "/video" in u || "/watch" in u || "/reel" in u || "/shorts/" in u || "/embed/" in u || "viewkey=" in u || "/track/" in u
+    "/video" in u || "/view_video" in u || "/watch" in u || "/reel" in u || "/shorts/" in u || "/embed/" in u || "viewkey=" in u || "/track/" in u || "/clip/" in u
 }
 
 private fun resolveShareableUri(context: Context, file: File): Uri? {

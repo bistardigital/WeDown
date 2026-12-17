@@ -75,14 +75,32 @@ namespace WeLoadWindows
 
         private static void TestUrlExtractionAndNormalization()
         {
-            using (var form = new MainForm())
+            string tempQaData = Path.Combine(Path.GetTempPath(), "weload_qa_url_" + Guid.NewGuid().ToString("N"));
+            try
             {
-                string extractedVimeo = form.ExtractSupportedUrlFromText(
-                    "Watch this video: https://vimeo.com/987654321).");
-                AssertEqual(
-                    "https://vimeo.com/987654321",
-                    extractedVimeo,
-                    "Vimeo URL should be extracted cleanly without trailing punctuation");
+                using (var form = new MainForm(tempQaData))
+                {
+                    string extractedVimeo = form.ExtractSupportedUrlFromText(
+                        "Watch this video: https://vimeo.com/987654321).");
+                    AssertEqual(
+                        "https://vimeo.com/987654321",
+                        extractedVimeo,
+                        "Vimeo URL should be extracted cleanly without trailing punctuation");
+
+                    AssertEqual(
+                        (string)null,
+                        form.ExtractSupportedUrlFromText("Chat: https://wa.me/8801600160191`", true),
+                        "Strict clipboard auto-grab must ignore WhatsApp chat links and strip backticks");
+                    AssertEqual(
+                        (string)null,
+                        form.ExtractSupportedUrlFromText("https://github.com/bistardigital/WeDown/releases", true),
+                        "Strict clipboard auto-grab must ignore GitHub release page links");
+                    AssertEqual(
+                        "https://media.example.org/view_video.php?viewkey=abc123",
+                        form.ExtractSupportedUrlFromText("https://media.example.org/view_video.php?viewkey=abc123`", true),
+                        "Strict clipboard auto-grab must accept video viewkey links cleanly without trailing backtick");
+                    AssertTrue(!MainForm.IsValidYtDlpJsonOutput("null\r\n"), "yt-dlp 'null' stdout must not be treated as valid JSON");
+                    AssertTrue(MainForm.IsValidYtDlpJsonOutput("{\"id\":\"abc\"}"), "Valid yt-dlp JSON object must be detected");
 
                 string normalizedYt = form.NormalizeMediaUrl(
                     "https://www.youtube.com/watch?v=0swQYKi98sU&list=RD0swQYKi98sU&start_radio=1");
@@ -106,25 +124,38 @@ namespace WeLoadWindows
                     "https://www.dailymotion.com/video/x8abcde",
                     form.ExtractSupportedUrlFromText("www.dailymotion.com/video/x8abcde"),
                     "Bare domain Dailymotion URL extraction");
-                AssertEqual(
-                    "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                    form.NormalizeMediaUrl("www.youtube.com/watch?v=dQw4w9WgXcQ"),
-                    "NormalizeMediaUrl should prepend https:// to bare domain");
+                    AssertEqual(
+                        "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                        form.NormalizeMediaUrl("www.youtube.com/watch?v=dQw4w9WgXcQ"),
+                        "NormalizeMediaUrl should prepend https:// to bare domain");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempQaData, true); } catch { }
             }
         }
 
         private static void TestPlatformDetectionAcrossSocialSites()
         {
-            using (var form = new MainForm())
+            string tempQaData = Path.Combine(Path.GetTempPath(), "weload_qa_plat_" + Guid.NewGuid().ToString("N"));
+            try
             {
-                AssertEqual(SocialPlatform.Threads, form.DetectPlatform("https://www.threads.net/@user/post/C9xyz"), "Threads.net detection");
-                AssertEqual(SocialPlatform.Threads, form.DetectPlatform("https://www.threads.com/@user/post/C9xyz"), "Threads.com detection");
-                AssertEqual(SocialPlatform.LinkedIn, form.DetectPlatform("https://www.linkedin.com/posts/activity-123"), "LinkedIn detection");
-                AssertEqual(SocialPlatform.TwitterX, form.DetectPlatform("https://x.com/user/status/123456"), "X.com detection");
-                AssertEqual(SocialPlatform.Facebook, form.DetectPlatform("https://fb.watch/abc123/"), "Facebook detection");
-                AssertEqual(SocialPlatform.Instagram, form.DetectPlatform("https://www.instagram.com/reel/C8abc123/"), "Instagram detection");
-                AssertEqual(SocialPlatform.YouTube, form.DetectPlatform("https://youtu.be/0swQYKi98sU"), "YouTube detection");
-                AssertEqual(SocialPlatform.TikTokOrOther, form.DetectPlatform("https://vimeo.com/987654321"), "Vimeo / Web video detection");
+                using (var form = new MainForm(tempQaData))
+                {
+                    AssertEqual(SocialPlatform.Threads, form.DetectPlatform("https://www.threads.net/@user/post/C9xyz"), "Threads.net detection");
+                    AssertEqual(SocialPlatform.Threads, form.DetectPlatform("https://www.threads.com/@user/post/C9xyz"), "Threads.com detection");
+                    AssertEqual(SocialPlatform.LinkedIn, form.DetectPlatform("https://www.linkedin.com/posts/activity-123"), "LinkedIn detection");
+                    AssertEqual(SocialPlatform.TwitterX, form.DetectPlatform("https://x.com/user/status/123456"), "X.com detection");
+                    AssertEqual(SocialPlatform.Facebook, form.DetectPlatform("https://fb.watch/abc123/"), "Facebook detection");
+                    AssertEqual(SocialPlatform.Instagram, form.DetectPlatform("https://www.instagram.com/reel/C8abc123/"), "Instagram detection");
+                    AssertEqual(SocialPlatform.YouTube, form.DetectPlatform("https://youtu.be/0swQYKi98sU"), "YouTube detection");
+                    AssertEqual(SocialPlatform.TikTokOrOther, form.DetectPlatform("https://vimeo.com/987654321"), "Vimeo / Web video detection");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempQaData, true); } catch { }
             }
         }
 
@@ -240,8 +271,11 @@ namespace WeLoadWindows
 
         private static void TestYouTubeMusicAndBestAudioExtraction()
         {
-            using (var form = new MainForm())
+            string tempQaData = Path.Combine(Path.GetTempPath(), "weload_qa_ytm_" + Guid.NewGuid().ToString("N"));
+            try
             {
+                using (var form = new MainForm(tempQaData))
+                {
                 string ytmRaw = "Listen on YT Music: https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVMdQw4w9WgXcQ";
                 string ytmUrl = form.ExtractSupportedUrlFromText(ytmRaw);
                 AssertEqual("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVMdQw4w9WgXcQ", ytmUrl, "YouTube Music URL extraction");
@@ -259,13 +293,21 @@ namespace WeLoadWindows
                 AssertTrue(audioMeta.IsAudioCentric, "HTML5 <audio> page must set IsAudioCentric=true");
                 AssertEqual("Indie Podcast Ep 10", audioMeta.Title, "HTML5 <audio> page title");
                 AssertEqual("https://podcast.example.org/audio/ep10_320k.mp3", audioMeta.Url, "HTML5 <audio> relative URL resolution");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempQaData, true); } catch { }
             }
         }
 
         private static void TestPlaylistAndMusicCoverSupport()
         {
-            using (var form = new MainForm())
+            string tempQaData = Path.Combine(Path.GetTempPath(), "weload_qa_pl_" + Guid.NewGuid().ToString("N"));
+            try
             {
+                using (var form = new MainForm(tempQaData))
+                {
                 AssertTrue(!form.IsSingleVideoUrl("https://www.youtube.com/playlist?list=PL1234567890", SocialPlatform.YouTube), "YouTube /playlist?list=PL... must be playlist");
                 AssertTrue(!form.IsSingleVideoUrl("https://music.youtube.com/playlist?list=OLAK5uy_12345", SocialPlatform.YouTube), "YT Music OLAK5uy_ album must be playlist");
                 AssertTrue(!form.IsSingleVideoUrl("https://music.youtube.com/browse/MPREb_12345", SocialPlatform.YouTube), "YT Music MPREb_ album must be playlist");
@@ -285,13 +327,21 @@ namespace WeLoadWindows
                 AssertTrue(bcMeta.IsPlaylist, "Bandcamp album must have IsPlaylist=true");
                 AssertTrue(bcMeta.IsAudioCentric, "Bandcamp album must have IsAudioCentric=true");
                 AssertEqual(2, bcMeta.Entries.Count, "Bandcamp album track count");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempQaData, true); } catch { }
             }
         }
 
         private static void TestBatchLinksTrackNumberingAndSpotifyCover()
         {
-            using (var form = new MainForm())
+            string tempQaData = Path.Combine(Path.GetTempPath(), "weload_qa_sp_" + Guid.NewGuid().ToString("N"));
+            try
             {
+                using (var form = new MainForm(tempQaData))
+                {
                 string multiText = "Batch links:\n" +
                     "https://music.youtube.com/watch?v=dQw4w9WgXcQ\n" +
                     "https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b\n" +
@@ -334,6 +384,11 @@ namespace WeLoadWindows
                     AssertEqual(180, sqBmp.Width, "Cropped cover width must be 180 (1:1 square)");
                     AssertEqual(180, sqBmp.Height, "Cropped cover height must be 180 (1:1 square)");
                 }
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempQaData, true); } catch { }
             }
         }
 

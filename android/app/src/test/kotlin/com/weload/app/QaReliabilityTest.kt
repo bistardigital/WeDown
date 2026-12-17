@@ -161,7 +161,10 @@ class QaReliabilityTest {
     assertTrue(isSupportedSocialUrl("https://x.com/user/status/123456789"))
     assertTrue(isSupportedSocialUrl("https://vimeo.com/987654321"))
     assertTrue(isSupportedSocialUrl("https://www.dailymotion.com/video/x8abcde"))
+    assertTrue(isSupportedSocialUrl("https://media.example.org/view_video.php?viewkey=abc123"))
     assertFalse(isSupportedSocialUrl("https://example.com/not-a-video-host"))
+    assertFalse(isSupportedSocialUrl("https://wa.me/8801600160191"))
+    assertEquals("https://wa.me/8801600160191", com.weload.app.ui.extractUrl("Link: https://wa.me/8801600160191`"))
 
     // Verify WeLoad branding & complete EN + BN translations
     assertEquals("WeLoad", S.t("app_title", "en"))
