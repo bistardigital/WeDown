@@ -711,7 +711,7 @@ namespace WeLoadWindows
         private readonly Color SuccessGreen = Color.FromArgb(46, 204, 113);
 
         // Version
-        internal const string AppVersion = "1.7.0";
+        internal const string AppVersion = "1.7.1";
 
         // Paths
         private readonly string AppDir;
@@ -2759,6 +2759,106 @@ namespace WeLoadWindows
             return false;
         }
 
+        private static bool _jsRuntimeResolved = false;
+        private static string _cachedJsRuntimeSpec = null;
+
+        internal static bool IsNonMediaAssetUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return false;
+            string low = url.Trim().ToLowerInvariant();
+            if (low.IndexOf("i.ytimg.com/", StringComparison.Ordinal) >= 0 ||
+                low.IndexOf("i9.ytimg.com/", StringComparison.Ordinal) >= 0 ||
+                low.IndexOf("yt3.ggpht.com/", StringComparison.Ordinal) >= 0 ||
+                low.IndexOf("yt3.googleusercontent.com/", StringComparison.Ordinal) >= 0 ||
+                low.IndexOf("img.youtube.com/", StringComparison.Ordinal) >= 0 ||
+                low.IndexOf("/vi_webp/", StringComparison.Ordinal) >= 0 ||
+                low.IndexOf("/maxresdefault.", StringComparison.Ordinal) >= 0 ||
+                low.IndexOf("/hqdefault.", StringComparison.Ordinal) >= 0 ||
+                low.IndexOf("/sddefault.", StringComparison.Ordinal) >= 0 ||
+                low.IndexOf("/mqdefault.", StringComparison.Ordinal) >= 0)
+            {
+                return true;
+            }
+            string pathOnly = low.Split('?')[0].Split('#')[0];
+            string[] badExts = new string[]
+            {
+                ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".ico", ".avif", ".bmp", ".tif", ".tiff",
+                ".css", ".js", ".woff", ".woff2", ".ttf", ".eot", ".json", ".xml", ".html", ".htm", ".txt", ".vtt", ".srt"
+            };
+            for (int i = 0; i < badExts.Length; i++)
+            {
+                if (pathOnly.EndsWith(badExts[i], StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
+        internal static bool HealJobUrlIfCorrupted(DownloadJob job)
+        {
+            if (job == null) return false;
+            if (IsNonMediaAssetUrl(job.Url) &&
+                !string.IsNullOrWhiteSpace(job.RawInputUrl) &&
+                !IsNonMediaAssetUrl(job.RawInputUrl))
+            {
+                job.Url = job.RawInputUrl;
+                if (job.Failed) job.Progress = 0f;
+                return true;
+            }
+            return false;
+        }
+
+        private static string ResolveJsRuntimeSpec()
+        {
+            if (_jsRuntimeResolved) return _cachedJsRuntimeSpec;
+            _jsRuntimeResolved = true;
+            try
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                Tuple<string, string>[] known = new Tuple<string, string>[]
+                {
+                    Tuple.Create("deno", Path.Combine(userProfile, ".deno", "bin", "deno.exe")),
+                    Tuple.Create("node", @"C:\Program Files\nodejs\node.exe"),
+                    Tuple.Create("node", @"C:\Program Files (x86)\nodejs\node.exe"),
+                    Tuple.Create("node", Path.Combine(localAppData, "Programs", "nodejs", "node.exe")),
+                    Tuple.Create("bun", Path.Combine(userProfile, ".bun", "bin", "bun.exe"))
+                };
+                for (int i = 0; i < known.Length; i++)
+                {
+                    if (File.Exists(known[i].Item2))
+                    {
+                        _cachedJsRuntimeSpec = known[i].Item1 + ":" + known[i].Item2;
+                        return _cachedJsRuntimeSpec;
+                    }
+                }
+                string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+                string[] dirs = pathEnv.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+                Tuple<string, string>[] exes = new Tuple<string, string>[]
+                {
+                    Tuple.Create("deno", "deno.exe"),
+                    Tuple.Create("node", "node.exe"),
+                    Tuple.Create("bun", "bun.exe")
+                };
+                for (int j = 0; j < exes.Length; j++)
+                {
+                    for (int k = 0; k < dirs.Length; k++)
+                    {
+                        try
+                        {
+                            string candidate = Path.Combine(dirs[k].Trim().Trim('"'), exes[j].Item2);
+                            if (File.Exists(candidate))
+                            {
+                                _cachedJsRuntimeSpec = exes[j].Item1 + ":" + candidate;
+                                return _cachedJsRuntimeSpec;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
         private async Task CheckEngineAsync()
         {
             await Task.Run(() =>
@@ -3139,8 +3239,10 @@ namespace WeLoadWindows
                 }
                 bool single = IsSingleVideoUrl(url, platform);
                 string cookieArg = useCookies ? BuildYtDlpCookieArgString(activeCookieSpec) : "";
-                string args = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} \"{2}\"",
-                    single ? "--no-playlist" : "", cookieArg, url);
+                string jsSpec = ResolveJsRuntimeSpec();
+                string jsArg = !string.IsNullOrEmpty(jsSpec) ? string.Format("--js-runtimes \"{0}\"", jsSpec) : "";
+                string args = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} {2} \"{3}\"",
+                    single ? "--no-playlist" : "", jsArg, cookieArg, url);
 
                 string jsonOut = null;
                 Exception firstEx = null;
@@ -3172,8 +3274,8 @@ namespace WeLoadWindows
                         {
                             fallbackExtraArg = "--cookies-from-browser " + browserName;
                         }
-                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} \"{2}\"",
-                            single ? "--no-playlist" : "", fallbackExtraArg, url);
+                        string fallbackArgs = string.Format("--dump-single-json --flat-playlist --no-warnings --no-check-certificates --socket-timeout 15 {0} {1} {2} \"{3}\"",
+                            single ? "--no-playlist" : "", jsArg, fallbackExtraArg, url);
                         try
                         {
                             jsonOut = await Task.Run(() => RunCommandCaptureStdout(YtDlpPath, fallbackArgs, token), token);
@@ -3903,8 +4005,9 @@ namespace WeLoadWindows
             }
         }
 
-        private void ExecuteYtDlpDownloadProcess(DownloadJob job, string pathFile, bool useCookies)
+        private void ExecuteYtDlpDownloadProcess(DownloadJob job, string pathFile, bool useCookies, bool skipThumbnailEmbed = false)
         {
+            HealJobUrlIfCorrupted(job);
             string outTemplate = !string.IsNullOrWhiteSpace(job.CustomTitle)
                 ? (SanitizeFileName(job.CustomTitle) + ".%(ext)s")
                 : "%(title).95B [%(id)s].%(ext)s";
@@ -3924,6 +4027,13 @@ namespace WeLoadWindows
                 "-o", string.Format("\"{0}\"", Path.Combine(job.OutputDir, outTemplate)),
                 "--print-to-file", "after_move:filepath", string.Format("\"{0}\"", pathFile)
             };
+
+            string jsRuntimeSpec = ResolveJsRuntimeSpec();
+            if (!string.IsNullOrEmpty(jsRuntimeSpec))
+            {
+                args.Add("--js-runtimes");
+                args.Add(string.Format("\"{0}\"", jsRuntimeSpec));
+            }
 
             bool hasCookieFile = !string.IsNullOrWhiteSpace(job.CookieFilePath) && File.Exists(job.CookieFilePath);
             if (!hasCookieFile && useCookies && !string.IsNullOrEmpty(job.BrowserCookies) && job.BrowserCookies.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
@@ -3991,7 +4101,7 @@ namespace WeLoadWindows
                     args.Add("--audio-quality");
                     args.Add("0");
                     args.Add("--embed-metadata");
-                    if (!string.Equals(job.AudioFormat, "wav", StringComparison.OrdinalIgnoreCase))
+                    if (!skipThumbnailEmbed && !string.Equals(job.AudioFormat, "wav", StringComparison.OrdinalIgnoreCase))
                     {
                         args.Add("--embed-thumbnail");
                         args.Add("--convert-thumbnails");
@@ -4089,6 +4199,17 @@ namespace WeLoadWindows
 
                 if (proc.ExitCode != 0 && string.IsNullOrEmpty(job.OutputFilePath))
                 {
+                    string errText = errBuf.ToString();
+                    // 0. If audio thumbnail embedding/postprocessing failed, retry once without embedding thumbnail
+                    if (job.IsAudio && !skipThumbnailEmbed &&
+                        (errText.IndexOf("ThumbnailsConvertor", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         errText.IndexOf("EmbedThumbnail", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                         errText.IndexOf("Postprocessing", StringComparison.OrdinalIgnoreCase) >= 0))
+                    {
+                        ExecuteYtDlpDownloadProcess(job, pathFile, useCookies, true);
+                        return;
+                    }
+
                     // 1. Auto-retry once with cookies.txt (if present — including YouTube) or Edge browser cookies on non-YouTube sites
                     string autoTxtRetry = ResolveCookiesTxtFilePath();
                     if (!useCookies && string.IsNullOrEmpty(job.BrowserCookies) && string.IsNullOrEmpty(job.CookieFilePath) &&
@@ -4097,7 +4218,7 @@ namespace WeLoadWindows
                         job.BrowserCookies = !string.IsNullOrEmpty(autoTxtRetry) ? ("file:" + autoTxtRetry) : "edge";
                         try
                         {
-                            ExecuteYtDlpDownloadProcess(job, pathFile, true);
+                            ExecuteYtDlpDownloadProcess(job, pathFile, true, skipThumbnailEmbed);
                             return;
                         }
                         catch
@@ -4106,25 +4227,45 @@ namespace WeLoadWindows
                         }
                     }
 
-                    // 2. Universal Any-Site direct stream + Headless Chromium DOM fallback if yt-dlp could not parse the page directly
-                    if (!job.Url.Contains(".mp4") && !job.Url.Contains(".m3u8"))
+                    // 2. Universal Any-Site direct stream + Headless Chromium DOM fallback (NEVER on YouTube!)
+                    string jobLow = (job.Url ?? "").ToLowerInvariant();
+                    bool isYouTubeJob = job.Platform == SocialPlatform.YouTube ||
+                        jobLow.IndexOf("youtube.com", StringComparison.Ordinal) >= 0 ||
+                        jobLow.IndexOf("youtu.be", StringComparison.Ordinal) >= 0;
+                    if (!isYouTubeJob && !job.Url.Contains(".mp4") && !job.Url.Contains(".m3u8"))
                     {
                         var fallbackMeta = TryExtractUniversalWebMetadata(job.Url, job.RawInputUrl ?? job.Url, job.Platform);
                         if (fallbackMeta != null && !string.IsNullOrWhiteSpace(fallbackMeta.Url) &&
+                            !IsNonMediaAssetUrl(fallbackMeta.Url) &&
                             !string.Equals(fallbackMeta.Url, job.Url, StringComparison.OrdinalIgnoreCase))
                         {
-                            job.RawInputUrl = job.Url;
+                            string origUrl = job.Url;
+                            string origRaw = job.RawInputUrl;
+                            string origTitle = job.Title;
+                            string origCustomTitle = job.CustomTitle;
+                            job.RawInputUrl = origUrl;
                             job.Url = fallbackMeta.Url;
                             if (string.IsNullOrWhiteSpace(job.CustomTitle) && !string.IsNullOrWhiteSpace(fallbackMeta.Title))
                             {
                                 job.Title = fallbackMeta.Title;
                                 job.CustomTitle = fallbackMeta.Title;
                             }
-                            ExecuteYtDlpDownloadProcess(job, pathFile, false);
-                            return;
+                            try
+                            {
+                                ExecuteYtDlpDownloadProcess(job, pathFile, false, skipThumbnailEmbed);
+                                return;
+                            }
+                            catch
+                            {
+                                job.Url = origUrl;
+                                job.RawInputUrl = origRaw;
+                                job.Title = origTitle;
+                                job.CustomTitle = origCustomTitle;
+                                throw;
+                            }
                         }
                     }
-                    throw new Exception(errBuf.ToString().Trim());
+                    throw new Exception(errText.Trim());
                 }
             }
         }
@@ -5101,6 +5242,15 @@ namespace WeLoadWindows
         {
             if (string.IsNullOrWhiteSpace(html)) return null;
 
+            string lowPageUrl = (pageUrl ?? "").ToLowerInvariant();
+            if (platform == SocialPlatform.YouTube ||
+                lowPageUrl.IndexOf("youtube.com/", StringComparison.Ordinal) >= 0 ||
+                lowPageUrl.IndexOf("youtu.be/", StringComparison.Ordinal) >= 0 ||
+                lowPageUrl.IndexOf("music.youtube.com/", StringComparison.Ordinal) >= 0)
+            {
+                return null;
+            }
+
             // 0a. Spotify Track parsing (Official 1:1 Cover Art + Artist - Title audio resolution)
             if ((pageUrl ?? "").IndexOf("open.spotify.com/track/", StringComparison.OrdinalIgnoreCase) >= 0)
             {
@@ -5420,7 +5570,7 @@ namespace WeLoadWindows
                 if (cu.Success)
                 {
                     string cUrl = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(cu.Groups[1].Value));
-                    if (!string.IsNullOrEmpty(cUrl) && !qualityMap.ContainsKey(1080)) qualityMap[1080] = cUrl;
+                    if (!string.IsNullOrEmpty(cUrl) && !IsNonMediaAssetUrl(cUrl) && !qualityMap.ContainsKey(1080)) qualityMap[1080] = cUrl;
                 }
                 if (ldTitle == null)
                 {
@@ -5443,7 +5593,7 @@ namespace WeLoadWindows
             {
                 string ju = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(jm.Groups[1].Value));
                 int jh;
-                if (!string.IsNullOrEmpty(ju) && int.TryParse(jm.Groups[2].Value, out jh) && jh >= 144 && !qualityMap.ContainsKey(jh))
+                if (!string.IsNullOrEmpty(ju) && !IsNonMediaAssetUrl(ju) && int.TryParse(jm.Groups[2].Value, out jh) && jh >= 144 && !qualityMap.ContainsKey(jh))
                     qualityMap[jh] = ju;
             }
 
@@ -5455,7 +5605,7 @@ namespace WeLoadWindows
                 var srcM = Regex.Match(tag, @"\bsrc\s*=\s*['""]([^'""]+)['""]", RegexOptions.IgnoreCase);
                 if (!srcM.Success) continue;
                 string resolved = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(srcM.Groups[1].Value));
-                if (string.IsNullOrEmpty(resolved)) continue;
+                if (string.IsNullOrEmpty(resolved) || IsNonMediaAssetUrl(resolved)) continue;
                 if (IsAudioCentricUrl(resolved) || tag.IndexOf("audio/", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     if (extractedAudioUrl == null) extractedAudioUrl = resolved;
@@ -5470,7 +5620,8 @@ namespace WeLoadWindows
             var audioTagMatch = Regex.Match(html, @"<audio\b[^>]*\bsrc\s*=\s*['""]([^'""]+)['""]", RegexOptions.IgnoreCase);
             if (audioTagMatch.Success && extractedAudioUrl == null)
             {
-                extractedAudioUrl = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(audioTagMatch.Groups[1].Value));
+                string candAudio = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(audioTagMatch.Groups[1].Value));
+                if (!IsNonMediaAssetUrl(candAudio)) extractedAudioUrl = candAudio;
             }
             if (extractedAudioUrl == null)
             {
@@ -5503,7 +5654,7 @@ namespace WeLoadWindows
             foreach (Match vm in Regex.Matches(html, @"<video\b[^>]*\bsrc\s*=\s*['""]([^'""]+)['""]", RegexOptions.IgnoreCase))
             {
                 string resolved = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(vm.Groups[1].Value));
-                if (!string.IsNullOrEmpty(resolved) && !qualityMap.ContainsKey(1080))
+                if (!string.IsNullOrEmpty(resolved) && !IsNonMediaAssetUrl(resolved) && !qualityMap.ContainsKey(1080))
                 {
                     qualityMap[1080] = resolved;
                 }
@@ -5527,7 +5678,7 @@ namespace WeLoadWindows
                 if (pm.Success)
                 {
                     string u = UnescapeJsonUrl(pm.Groups[1].Value);
-                    if (u.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !qualityMap.ContainsKey(1080))
+                    if (u.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !IsNonMediaAssetUrl(u) && !qualityMap.ContainsKey(1080))
                     {
                         qualityMap[1080] = u;
                         break;
@@ -5541,7 +5692,7 @@ namespace WeLoadWindows
                 foreach (Match rm in Regex.Matches(html, @"(?:https?:)?(?:\\?/\\?/)[^\s""'<>\\]+\.(?:mp4|m3u8)(?:\?[^\s""'<>\\]*)?", RegexOptions.IgnoreCase))
                 {
                     string u = ResolveRelativeWebUrl(pageUrl, UnescapeJsonUrl(rm.Value));
-                    if (string.IsNullOrEmpty(u)) continue;
+                    if (string.IsNullOrEmpty(u) || IsNonMediaAssetUrl(u)) continue;
                     string low = u.ToLowerInvariant();
                     if (low.Contains("preview") || low.Contains("thumb") || low.Contains("sprite") || low.Contains("banner") || low.Contains("trailer")) continue;
                     qualityMap[720] = u;
@@ -5580,6 +5731,7 @@ namespace WeLoadWindows
 
             var sortedHeights = qualityMap.Keys.OrderByDescending(k => k).ToList();
             string bestStreamUrl = sortedHeights.Count > 0 ? qualityMap[sortedHeights[0]] : extractedAudioUrl;
+            if (string.IsNullOrWhiteSpace(bestStreamUrl) || IsNonMediaAssetUrl(bestStreamUrl)) return null;
             bool audioOnlyPage = sortedHeights.Count == 0 && !string.IsNullOrEmpty(extractedAudioUrl);
 
             string title = ExtractHtmlMeta(html, "og:title");
@@ -5840,6 +5992,7 @@ namespace WeLoadWindows
             string activeSpec = GetActiveCookieSpec(false);
             foreach (var job in jobs.Where(j => j.Failed || j.Canceled).ToList())
             {
+                HealJobUrlIfCorrupted(job);
                 if (!string.IsNullOrEmpty(activeSpec)) job.BrowserCookies = activeSpec;
                 job.Finished = false;
                 job.Paused = false;
@@ -5999,6 +6152,7 @@ namespace WeLoadWindows
             var job = lvQueue.SelectedItems[0].Tag as DownloadJob;
             if (job == null) return;
 
+            HealJobUrlIfCorrupted(job);
             string activeSpec = GetActiveCookieSpec(false);
             if (!string.IsNullOrEmpty(activeSpec)) job.BrowserCookies = activeSpec;
 
@@ -6363,8 +6517,10 @@ namespace WeLoadWindows
                     {
                         jobs.Clear();
                         lvQueue.Items.Clear();
+                        bool anyHealed = false;
                         foreach (var job in loaded)
                         {
+                            if (HealJobUrlIfCorrupted(job)) anyHealed = true;
                             job.IsActive = false;
                             if (!job.Finished && !job.Failed && !job.Canceled)
                             {
@@ -6380,6 +6536,7 @@ namespace WeLoadWindows
                             lvi.SubItems.Add("-");
                             lvQueue.Items.Add(lvi);
                         }
+                        if (anyHealed) SaveJobs();
                     }
                 }
             }
@@ -6524,6 +6681,12 @@ namespace WeLoadWindows
                     "--no-check-certificates",
                     "--socket-timeout", "18"
                 };
+                string jsSpec = ResolveJsRuntimeSpec();
+                if (!string.IsNullOrEmpty(jsSpec))
+                {
+                    parts.Add("--js-runtimes");
+                    parts.Add(string.Format("\"{0}\"", jsSpec));
+                }
                 if (!string.IsNullOrWhiteSpace(cookieFilePath) && File.Exists(cookieFilePath))
                 {
                     parts.Add("--cookies");

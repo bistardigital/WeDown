@@ -1,6 +1,6 @@
 # WeLoad — Antigravity Project Instructions & Architecture Rules
 
-You are working on **WeLoad** (`v1.7.0` unified for Android & Windows), the unified cross-platform 4K Video, Best Audio, 1:1 Cover Art, Playlist & Batch Downloader for **Android** (`com.weload.app`) and **Windows** (`WeLoad.exe` / `WeLoad-Setup.exe`).
+You are working on **WeLoad** (`v1.7.1` unified for Android & Windows), the unified cross-platform 4K Video, Best Audio, 1:1 Cover Art, Playlist & Batch Downloader for **Android** (`com.weload.app`) and **Windows** (`WeLoad.exe` / `WeLoad-Setup.exe`).
 
 ## Architecture Overview
 - `android/`: Pure Kotlin + Jetpack Compose + Material 3 app (`namespace = "com.weload.app"`, `applicationId = "com.weload.app"`).
@@ -11,8 +11,8 @@ You are working on **WeLoad** (`v1.7.0` unified for Android & Windows), the unif
   - Storage: `Download/WeLoad/Video`, `Download/WeLoad/Audio`, `Download/WeLoad/Covers`.
   - Signing: Reads `android/keystore.properties` or `WELOAD_KEYSTORE_*` env vars (never hardcode secrets in Gradle files).
 - `windows/`: C# (.NET Framework 4.x WinForms) desktop app & single-file installer.
-  - `WeLoad.cs`: Main application (`v1.7.0`) with bundled `yt-dlp 2026.12.12`, native fallback APIs (Vimeo, Dailymotion/`dai.ly`, FxTwitter/VxTwitter, TikWM, Spotify Track/Playlist/Album/`spotify.link`, Facebook, Instagram), Multi-Link Batch Download (`EnqueueBatchUrls`), 1:1 square cover cropping, `cookies.txt` & browser cookie support (including YouTube retry), Built-in WebView2 browser with optional `Keep Login` toggle, In-App GitHub Release Updater (with SHA-256 verification), FFmpeg auto-discovery & single-stream MP4 fallback, persistent queue & history (`%LocalAppData%\WeLoadWindows`), and Electric Blue dark theme.
+  - `WeLoad.cs`: Main application (`v1.7.1`) with bundled `yt-dlp 2026.12.12`, auto JS runtime detection (`deno`/`node`/`bun`), non-media thumbnail URL rejection & corrupted job auto-healing, native fallback APIs (Vimeo, Dailymotion/`dai.ly`, FxTwitter/VxTwitter, TikWM, Spotify Track/Playlist/Album/`spotify.link`, Facebook, Instagram), Multi-Link Batch Download (`EnqueueBatchUrls`), 1:1 square cover cropping, `cookies.txt` & browser cookie support (including YouTube retry), Built-in WebView2 browser with optional `Keep Login` toggle, In-App GitHub Release Updater (with SHA-256 verification), FFmpeg auto-discovery & single-stream MP4 fallback, persistent queue & history (`%LocalAppData%\WeLoadWindows`), and Electric Blue dark theme.
   - `Installer.cs`: Single-file Setup Wizard (`%LocalAppData%\Programs\WeLoad`) with verified `Uninstall.bat` (`WeLoad.exe`, `WeLoad.lnk`, `HKCU\...\Uninstall\WeLoad`).
   - `QaTests.cs`: 11 automated QA tests invoked via `WeLoad.exe --qa-test`.
   - Build: Run `cmd /c build.bat` inside `windows/`.
-- `releases/`: Distributable release binaries (`WeLoad.exe`, `WeLoad-Setup.exe`, and `WeLoad-v1.7.0-release.apk`).
+- `releases/`: Distributable release binaries (`WeLoad.exe`, `WeLoad-Setup.exe`, and `WeLoad-v1.7.1-release.apk`).

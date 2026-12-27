@@ -28,7 +28,7 @@ object MediaEngine {
   private val _state = MutableStateFlow<State>(State.Initializing)
   val state: StateFlow<State> = _state.asStateFlow()
 
-  private const val ENGINE_VERSION = "WeLoad Unified Engine v1.7.0 • NewPipe v0.27.2"
+  private const val ENGINE_VERSION = "WeLoad Unified Engine v1.7.1 • NewPipe v0.27.2"
 
   fun init(context: Context) {
     runCatching { NewPipeEngine.init(context) }

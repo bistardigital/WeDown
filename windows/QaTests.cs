@@ -48,6 +48,9 @@ namespace WeLoadWindows
                 TestV170FallbacksAndAppUpdater();
                 results.Add("PASS: TestV170FallbacksAndAppUpdater");
 
+                TestThumbnailRejectionAndCorruptedJobHealing();
+                results.Add("PASS: TestThumbnailRejectionAndCorruptedJobHealing");
+
                 File.WriteAllLines(
                     Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "qa_test_results.txt"),
                     results);
@@ -505,6 +508,33 @@ namespace WeLoadWindows
             {
                 try { Directory.Delete(tempQaData, true); } catch { }
             }
+        }
+
+        private static void TestThumbnailRejectionAndCorruptedJobHealing()
+        {
+            AssertTrue(MainForm.IsNonMediaAssetUrl("https://i.ytimg.com/vi_webp/2T82b3eKhxc/maxresdefault.webp"), "ytimg webp thumbnail must be rejected");
+            AssertTrue(MainForm.IsNonMediaAssetUrl("https://i.ytimg.com/vi/pe3f0V3hRYA/maxresdefault.jpg"), "ytimg jpg thumbnail must be rejected");
+            AssertTrue(MainForm.IsNonMediaAssetUrl("https://cdn.example.com/assets/poster.png?w=1080"), "png asset with query must be rejected");
+            AssertTrue(MainForm.IsNonMediaAssetUrl("https://cdn.example.com/static/style.css"), "css asset must be rejected");
+            AssertTrue(!MainForm.IsNonMediaAssetUrl("https://www.youtube.com/watch?v=2T82b3eKhxc"), "YouTube watch URL must not be rejected");
+            AssertTrue(!MainForm.IsNonMediaAssetUrl("https://cdn.example.com/video/1080p.mp4?token=abc"), "mp4 stream must not be rejected");
+            AssertTrue(!MainForm.IsNonMediaAssetUrl("https://cdn.example.com/hls/master.m3u8"), "m3u8 stream must not be rejected");
+
+            string thumbJsonHtml = "<html><script>var yt = {\"thumbnails\":[{\"url\":\"https://i.ytimg.com/vi_webp/2T82b3eKhxc/maxresdefault.webp\",\"width\":1920,\"height\":1080}]};</script></html>";
+            AssertTrue(MainForm.ParseUniversalWebHtml("https://www.youtube.com/watch?v=2T82b3eKhxc", "https://www.youtube.com/watch?v=2T82b3eKhxc", SocialPlatform.YouTube, thumbJsonHtml) == null, "ParseUniversalWebHtml must return null for YouTube");
+            AssertTrue(MainForm.ParseUniversalWebHtml("https://example.com/watch/123", "https://example.com/watch/123", SocialPlatform.TikTokOrOther, thumbJsonHtml) == null, "ParseUniversalWebHtml must reject thumbnail JSON even on non-YouTube pages");
+
+            var badJob = new DownloadJob
+            {
+                Url = "https://i.ytimg.com/vi_webp/2T82b3eKhxc/maxresdefault.webp",
+                RawInputUrl = "https://www.youtube.com/watch?v=2T82b3eKhxc",
+                Failed = true,
+                Progress = 100f
+            };
+            bool healed = MainForm.HealJobUrlIfCorrupted(badJob);
+            AssertTrue(healed, "HealJobUrlIfCorrupted must heal corrupted thumbnail URL");
+            AssertEqual("https://www.youtube.com/watch?v=2T82b3eKhxc", badJob.Url, "Healed job URL must match RawInputUrl");
+            AssertEqual(0f, badJob.Progress, "Healed failed job progress must reset to 0");
         }
     }
 }

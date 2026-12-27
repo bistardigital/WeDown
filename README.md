@@ -1,7 +1,7 @@
 # WeLoad — Universal 4K Video, Best Audio & Playlist Downloader
 
 > **App Name:** WeLoad  
-> **Version:** Android `v1.7.0` / Windows `v1.7.0`  
+> **Version:** Android `v1.7.1` / Windows `v1.7.1`  
 > **Platforms:** Android 7.0–15+ (`com.weload.app` — Kotlin / Jetpack Compose / Material 3) & Windows 10/11 (`.NET` C# WinForms + Single-File Setup Wizard)
 
 ---
@@ -19,7 +19,7 @@
    - **ভিডিও ও সোশ্যাল:** YouTube, Facebook (Watch / Video / Reels `progressive_url`, `browser_native_*`, ও এমবেডেড `dash_manifest` MPD `MediaMuxer` মাক্সিং), Instagram (Polaris GraphQL + Embed + WebView ফ্লো), TikTok (HD নো-ওয়াটারমার্ক + HTML ফলব্যাক), X / Twitter (`api.fxtwitter.com` প্রাইমারি), Threads, LinkedIn, Reddit (`<shreddit-player>` + DASH `MediaMuxer`), Pinterest, Vimeo (`player.vimeo.com/video/{id}/config`), Dailymotion (`player/metadata` + `dai.ly/`), Twitch।
    - **ওয়েব ভিডিও ও স্ট্রিম সাপোর্ট:** JSON-LD `VideoObject`, JWPlayer / VideoJS এবং যেকোনো সাধারণ HTML5 `<video>` / `<audio>` / fMP4 ও AES-128 HLS `.m3u8` ওয়েবপেজ।
    - **বিল্ট-ইন মাল্টি-ট্যাব AdBlock মোবাইল ব্রাউজার ও লাইভ ভিডিও ফেচার (Android):** ৩-সুইচ AdBlocker Shield (অ্যাড নেটওয়ার্ক, পপআপ রিডাইরেক্ট ও VAST প্রি-রোল স্কিপার), সেটিংস ও ব্রাউজার মেনুতে অপশনাল **Keep Login Cookies** টগল (ডিফল্ট বন্ধ — চালু রাখলে FB/IG/YT Music লগইন সেশন রিস্টার্টেও থাকে), ইন-পেজ `⬇ Download` ব্যাজ ও প্লেয়ার ফেচার বার, লাইভ `.mp4`/`.m3u8` স্ট্রিম স্নিফার, ইন-ব্রাউজার কোয়ালিটি সিলেক্টর শিট, বুকমার্ক/হিস্ট্রি, ইনকগনিটো ও ডেস্কটপ মোড এবং DuckDuckGo / Google / YouTube কুইক সার্চ।
-   - **উইন্ডোজ ডেস্কটপ (v1.7.0 প্যারিটি):** আপগ্রেডেড `yt-dlp 2026.12.12`, নেটিভ ফলব্যাক API (Vimeo, Dailymotion/`dai.ly`, X/Twitter `fxtwitter`, TikTok `tikwm`, Spotify Track/Playlist/Album/`spotify.link` Embed `__NEXT_DATA__`, Facebook Watch/Reels, Instagram Embed), YouTube `cookies.txt` অটো-রিট্রাই, Built-in WebView2 ব্রাউজারে ঐচ্ছিক **Keep Login** টগল, এবং হেডারে **In-App GitHub Release Updater (SHA-256 ভেরিফিকেশনসহ)**।
+   - **উইন্ডোজ ডেস্কটপ (v1.7.1 প্যারিটি):** আপগ্রেডেড `yt-dlp 2026.12.12`, অটো JS রানটাইম ডিটেকশন (`deno`/`node`/`bun`), নন-মিডিয়া থাম্বনেইল URL গার্ড ও করাপ্টেড জব অটো-হিলিং, নেটিভ ফলব্যাক API (Vimeo, Dailymotion/`dai.ly`, X/Twitter `fxtwitter`, TikTok `tikwm`, Spotify Track/Playlist/Album/`spotify.link` Embed `__NEXT_DATA__`, Facebook Watch/Reels, Instagram Embed), YouTube `cookies.txt` অটো-রিট্রাই, Built-in WebView2 ব্রাউজারে ঐচ্ছিক **Keep Login** টগল, এবং হেডারে **In-App GitHub Release Updater (SHA-256 ভেরিফিকেশনসহ)**।
    - **অডিও ও মিউজিক:** YouTube Music, Spotify (`open.spotify.com/track/`, `/playlist/`, `/album/` ও `spotify.link/` — Embed `__NEXT_DATA__` + oEmbed), SoundCloud (ট্র্যাক ও `/sets/`), Bandcamp (ট্র্যাক ও `/album/`)।
 4. **মাল্টি-লিংক ব্যাচ ডাউনলোড ও প্লেলিস্ট পাওয়ার কন্ট্রোল (Android ও Windows উভয়ই):**
    - একসাথে একাধিক লিংক পেস্ট করলে স্বয়ংক্রিয়ভাবে শনাক্ত করে এক ক্লিকেই **Batch Download (`⚡ একসাথে ডাউনলোড`)** কিউতে যোগ করে।
@@ -43,7 +43,7 @@ WeLoad/
 ├── assets/
 │   └── weload_logo.png              <- অফিশিয়াল 512x512 WeLoad লোগো
 ├── android/                         <- WeLoad Android অ্যাপ (Kotlin + Jetpack Compose)
-│   ├── app/build.gradle.kts         <- Package ID: com.weload.app (v1.7.0)
+│   ├── app/build.gradle.kts         <- Package ID: com.weload.app (v1.7.1)
 │   ├── keystore.properties.example  <- রিলিজ সাইনিং কী-স্টোর টেমপ্লেট (হার্ডকোড মুক্ত)
 │   ├── app/src/main/                <- UI, ইঞ্জিন ও আইকন রিসোর্স
 │   └── app/src/test/                <- অটোমেটেড ইউনিট ও লাইভ নেটওয়ার্ক টেস্ট
@@ -54,7 +54,7 @@ WeLoad/
 │   ├── build.bat                    <- ১-ক্লিক কম্পাইলার স্ক্রিপ্ট
 │   └── bin/                         <- yt-dlp.exe ও ffmpeg.exe
 └── releases/                        <- সরাসরি ইনস্টল ও ব্যবহারের জন্য বিল্ড করা ফাইল
-    ├── WeLoad-v1.7.0-release.apk    <- সাইন্ড অ্যান্ড্রয়েড রিলিজ APK (com.weload.app v1.7.0)
+    ├── WeLoad-v1.7.1-release.apk    <- সাইন্ড অ্যান্ড্রয়েড রিলিজ APK (com.weload.app v1.7.1)
     ├── WeLoad.exe                   <- পোর্টেবল উইন্ডোজ অ্যাপ
     └── WeLoad-Setup.exe             <- ফুল উইন্ডোজ সেটআপ ইনস্টলার (yt-dlp + FFmpeg সহ)
 ```
