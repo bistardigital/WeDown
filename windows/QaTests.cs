@@ -45,6 +45,9 @@ namespace WeLoadWindows
                 TestWeLoadMultiLinkQueueAndUninstallerIntegrity();
                 results.Add("PASS: TestWeLoadMultiLinkQueueAndUninstallerIntegrity");
 
+                TestV170FallbacksAndAppUpdater();
+                results.Add("PASS: TestV170FallbacksAndAppUpdater");
+
                 File.WriteAllLines(
                     Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "qa_test_results.txt"),
                     results);
@@ -437,6 +440,65 @@ namespace WeLoadWindows
                     int loadedCookies = MainForm.LoadNetscapeCookiesTxtIntoJar(testCookieFile, jar);
                     AssertEqual(2, loadedCookies, "Netscape cookies.txt parser must load both session and HttpOnly cookies");
                     AssertEqual("--cookies \"" + testCookieFile + "\"", MainForm.BuildYtDlpCookieArgString("file:" + testCookieFile), "file: cookieSpec builds --cookies argument");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempQaData, true); } catch { }
+            }
+        }
+
+        private static void TestV170FallbacksAndAppUpdater()
+        {
+            AssertTrue(MainForm.IsNewerVersion("v1.7.0", "1.6.6"), "v1.7.0 must be newer than 1.6.6");
+            AssertTrue(MainForm.IsNewerVersion("2.0.0", "1.7.0"), "2.0.0 must be newer than 1.7.0");
+            AssertTrue(!MainForm.IsNewerVersion("v1.7.0", "1.7.0"), "v1.7.0 must not be newer than 1.7.0");
+            AssertTrue(!MainForm.IsNewerVersion("v1.6.5", "1.7.0"), "v1.6.5 must not be newer than 1.7.0");
+
+            string vimeoJson = "{\"video\":{\"title\":\"Vimeo HD Sample\",\"duration\":95,\"owner\":{\"name\":\"Creator\"},\"thumbs\":{\"1280\":\"https://i.vimeocdn.com/t.jpg\"}},\"request\":{\"files\":{\"progressive\":[{\"height\":720,\"url\":\"https://vod.vimeo.com/720.mp4\"},{\"height\":1080,\"url\":\"https://vod.vimeo.com/1080.mp4\"}]}}}";
+            var vmMeta = MainForm.ParseVimeoConfigJson("https://vimeo.com/123", "https://vimeo.com/123", vimeoJson);
+            AssertTrue(vmMeta != null, "Vimeo config JSON must parse");
+            AssertEqual("Vimeo HD Sample", vmMeta.Title, "Vimeo title");
+            AssertEqual("Creator", vmMeta.Uploader, "Vimeo uploader");
+            AssertEqual("https://vod.vimeo.com/1080.mp4", vmMeta.Url, "Vimeo best progressive MP4");
+
+            string fxJson = "{\"tweet\":{\"text\":\"Hello X\\nLine 2\",\"author\":{\"name\":\"WeLoad\"},\"media\":{\"videos\":[{\"url\":\"https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/hd.mp4\",\"thumbnail_url\":\"https://pbs.twimg.com/t.jpg\",\"duration\":12,\"variants\":[{\"content_type\":\"video/mp4\",\"url\":\"https://video.twimg.com/ext_tw_video/1/pu/vid/480x852/sd.mp4\"},{\"content_type\":\"video/mp4\",\"url\":\"https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/hd.mp4\"}]}]}}}";
+            var fxMeta = MainForm.ParseFxTwitterJson("https://x.com/weload/status/1", "https://x.com/weload/status/1", "1", fxJson);
+            AssertTrue(fxMeta != null, "FxTwitter JSON must parse");
+            AssertEqual("Hello X", fxMeta.Title, "FxTwitter title");
+            AssertEqual("https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/hd.mp4", fxMeta.Url, "FxTwitter HD MP4");
+
+            string tkJson = "{\"data\":{\"title\":\"TikTok Clip\",\"duration\":15,\"hdplay\":\"https://cdn.tikwm.com/hd.mp4\",\"play\":\"https://cdn.tikwm.com/sd.mp4\",\"origin_cover\":\"https://cdn.tikwm.com/c.jpg\",\"author\":{\"nickname\":\"TTUser\"}}}";
+            var tkMeta = MainForm.ParseTikwmJson("https://www.tiktok.com/@u/video/1", "https://www.tiktok.com/@u/video/1", tkJson);
+            AssertTrue(tkMeta != null, "TikWM JSON must parse");
+            AssertEqual("TTUser", tkMeta.Uploader, "TikWM author");
+            AssertEqual("https://cdn.tikwm.com/hd.mp4", tkMeta.Url, "TikWM HD URL");
+
+            string spTrackHtml = "<script id=\"__NEXT_DATA__\" type=\"application/json\">{\"props\":{\"pageProps\":{\"state\":{\"data\":{\"entity\":{\"name\":\"Starboy\",\"artists\":[{\"name\":\"The Weeknd\"}],\"duration\":230000,\"visualIdentity\":{\"image\":[{\"url\":\"https://i.scdn.co/c640\",\"maxWidth\":640,\"maxHeight\":640}]}}}}}}}</script>";
+            var spTrack = MainForm.ParseSpotifyEmbedTrackHtml("https://open.spotify.com/track/abc", "https://open.spotify.com/track/abc", spTrackHtml);
+            AssertTrue(spTrack != null, "Spotify embed track must parse");
+            AssertEqual("The Weeknd - Starboy", spTrack.Title, "Spotify embed track title");
+            AssertEqual("ytsearch1:The Weeknd - Starboy audio", spTrack.Url, "Spotify embed track ytsearch1 URL");
+
+            string spListHtml = "<script id=\"__NEXT_DATA__\" type=\"application/json\">{\"props\":{\"pageProps\":{\"state\":{\"data\":{\"entity\":{\"name\":\"Top Hits\",\"subtitle\":\"Spotify\",\"trackList\":[{\"uri\":\"spotify:track:1\",\"title\":\"Song A\",\"subtitle\":\"Artist A\",\"duration\":180000},{\"uri\":\"spotify:track:2\",\"title\":\"Song B\",\"subtitle\":\"Artist B\",\"duration\":200000}]}}}}}}</script>";
+            var spList = MainForm.ParseSpotifyEmbedCollectionHtml("https://open.spotify.com/playlist/xyz", "https://open.spotify.com/playlist/xyz", spListHtml);
+            AssertTrue(spList != null && spList.IsPlaylist, "Spotify embed playlist must parse as playlist");
+            AssertEqual(2, spList.Entries.Count, "Spotify embed playlist track count");
+
+            string fbHtml = "<meta property=\"og:title\" content=\"FB Reel\" /><script>{\"progressive_url\":\"https:\\/\\/video.fbcdn.net\\/sd.mp4\",\"metadata\":{\"quality\":\"SD\"}} {\"progressive_url\":\"https:\\/\\/video.fbcdn.net\\/hd.mp4\",\"metadata\":{\"quality\":\"HD\"}}</script>";
+            var fbMeta = MainForm.ParseFacebookHtmlFallback("https://www.facebook.com/reel/1", "https://www.facebook.com/reel/1", fbHtml);
+            AssertTrue(fbMeta != null, "Facebook HTML fallback must parse");
+            AssertEqual("https://video.fbcdn.net/hd.mp4", fbMeta.Url, "Facebook HD progressive URL");
+
+            string tempQaData = Path.Combine(Path.GetTempPath(), "weload_qa_v170_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                using (var form = new MainForm(tempQaData))
+                {
+                    AssertEqual("https://spotify.link/abc123", form.ExtractSupportedUrlFromText("https://spotify.link/abc123", true), "spotify.link extraction");
+                    AssertTrue(MainForm.IsAudioCentricUrl("https://spotify.link/abc123"), "spotify.link is audio-centric");
+                    AssertEqual("https://dai.ly/x8abcde", form.ExtractSupportedUrlFromText("https://dai.ly/x8abcde", true), "dai.ly extraction");
+                    AssertTrue(!form.IsSingleVideoUrl("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", SocialPlatform.TikTokOrOther), "Spotify playlist must not be treated as single video");
                 }
             }
             finally

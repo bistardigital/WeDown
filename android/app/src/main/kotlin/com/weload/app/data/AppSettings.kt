@@ -29,6 +29,9 @@ object AppSettings {
   private val _autoDownload = MutableStateFlow(false)
   val autoDownload: StateFlow<Boolean> = _autoDownload.asStateFlow()
 
+  private val _keepBrowserCookies = MutableStateFlow(false)
+  val keepBrowserCookies: StateFlow<Boolean> = _keepBrowserCookies.asStateFlow()
+
   private val _sponsorHeadline = MutableStateFlow("🔥 Visit our website for free tools, updates & pro guides!")
   val sponsorHeadline: StateFlow<String> = _sponsorHeadline.asStateFlow()
 
@@ -43,6 +46,7 @@ object AppSettings {
       .getOrDefault(AudioFormat.MP3)
     _concurrency.value = prefs.getInt("concurrency", 2).coerceIn(1, 3)
     _autoDownload.value = prefs.getBoolean("auto_start_download", false)
+    _keepBrowserCookies.value = prefs.getBoolean("keep_browser_cookies", false)
     _sponsorHeadline.value = prefs.getString("sponsor_headline", _sponsorHeadline.value) ?: _sponsorHeadline.value
     _sponsorUrl.value = prefs.getString("sponsor_url", "") ?: ""
   }
@@ -66,6 +70,13 @@ object AppSettings {
   fun setAutoDownload(value: Boolean) {
     _autoDownload.value = value
     prefs.edit().putBoolean("auto_start_download", value).apply()
+  }
+
+  fun setKeepBrowserCookies(value: Boolean) {
+    _keepBrowserCookies.value = value
+    if (::prefs.isInitialized) {
+      prefs.edit().putBoolean("keep_browser_cookies", value).apply()
+    }
   }
 
   fun setSponsor(headline: String, url: String) {

@@ -8,3 +8,4 @@ PASS: TestYouTubeMusicAndBestAudioExtraction
 PASS: TestPlaylistAndMusicCoverSupport
 PASS: TestBatchLinksTrackNumberingAndSpotifyCover
 PASS: TestWeLoadMultiLinkQueueAndUninstallerIntegrity
+PASS: TestV170FallbacksAndAppUpdater

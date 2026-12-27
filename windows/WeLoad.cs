@@ -167,6 +167,7 @@ namespace WeLoadWindows
                     { "app_subtitle", "Universal Playlist, 1:1 Music Cover, Best Audio & 4K Video Downloader for YT Music, YouTube, Spotify, SoundCloud, FB, IG, X, TikTok & Any Site" },
                     { "btn_downloads_folder", "📂 Downloads" },
                     { "btn_update_engine", "🔄 Update Engine" },
+                    { "btn_app_update", "🚀 App Update" },
                     { "engine_checking", "Checking engine..." },
                     { "auto_grab_chk", "⚡ Auto-grab & download copied links" },
                     { "cookies_chk", "Browser Cookies (private/login):" },
@@ -245,6 +246,7 @@ namespace WeLoadWindows
                     { "app_subtitle", "হাই-স্পিড YouTube, Facebook, Instagram, Threads, LinkedIn, X, TikTok ও অডিও ডাউনলোডার" },
                     { "btn_downloads_folder", "📂 ডাউনলোড ফোল্ডার" },
                     { "btn_update_engine", "🔄 ইঞ্জিন আপডেট" },
+                    { "btn_app_update", "🚀 অ্যাপ আপডেট" },
                     { "engine_checking", "ইঞ্জিন চেক করা হচ্ছে..." },
                     { "auto_grab_chk", "⚡ লিংক কপি করলেই অটো-ডাউনলোড হবে" },
                     { "cookies_chk", "Browser কুকিজ (প্রাইভেট/লগইন):" },
@@ -708,6 +710,9 @@ namespace WeLoadWindows
         private readonly Color TextSecondary = Color.FromArgb(170, 172, 185);
         private readonly Color SuccessGreen = Color.FromArgb(46, 204, 113);
 
+        // Version
+        internal const string AppVersion = "1.7.0";
+
         // Paths
         private readonly string AppDir;
         private readonly string BinDir;
@@ -726,6 +731,7 @@ namespace WeLoadWindows
         private ComboBox cmbLanguage;
         private Button btnOpenDownloadsHeader;
         private Button btnUpdateEngine;
+        private Button btnCheckAppUpdate;
 
         private CheckBox chkAutoClipboard;
         private System.Windows.Forms.Timer clipboardTimer;
@@ -1206,7 +1212,7 @@ namespace WeLoadWindows
 
             Label lblAppTitle = new Label
             {
-                Text = "WeLoad",
+                Text = "WeLoad v" + AppVersion,
                 Font = new Font("Segoe UI Semibold", 15f, FontStyle.Bold),
                 ForeColor = TextPrimary,
                 AutoSize = true,
@@ -1258,11 +1264,17 @@ namespace WeLoadWindows
             btnOpenDownloadsHeader.Click += (s, e) => OpenFolder(DownloadFolder);
             pnlHeader.Controls.Add(btnOpenDownloadsHeader);
 
-            btnUpdateEngine = CreateStyledButton(I18n.T("btn_update_engine"), Color.FromArgb(48, 50, 64), 135, 34);
+            btnUpdateEngine = CreateStyledButton(I18n.T("btn_update_engine"), Color.FromArgb(48, 50, 64), 128, 34);
             btnUpdateEngine.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnUpdateEngine.Location = new Point(Width - 478, 17);
+            btnUpdateEngine.Location = new Point(Width - 468, 17);
             btnUpdateEngine.Click += async (s, e) => await UpdateEngineAsync();
             pnlHeader.Controls.Add(btnUpdateEngine);
+
+            btnCheckAppUpdate = CreateStyledButton(I18n.T("btn_app_update"), Color.FromArgb(37, 99, 235), 118, 34);
+            btnCheckAppUpdate.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnCheckAppUpdate.Location = new Point(Width - 592, 17);
+            btnCheckAppUpdate.Click += async (s, e) => await CheckForAppUpdateAsync();
+            pnlHeader.Controls.Add(btnCheckAppUpdate);
 
             lblEngineStatus = new Label
             {
@@ -1271,9 +1283,23 @@ namespace WeLoadWindows
                 ForeColor = SuccessGreen,
                 AutoSize = true,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                Location = new Point(Width - 670, 24)
+                Location = new Point(Width - 780, 24)
             };
             pnlHeader.Controls.Add(lblEngineStatus);
+
+            pnlHeader.Resize += (s, e) =>
+            {
+                int right = pnlHeader.ClientSize.Width - 18;
+                cmbLanguage.Location = new Point(right - cmbLanguage.Width, 20);
+                right = cmbLanguage.Left - 8;
+                btnOpenDownloadsHeader.Location = new Point(right - btnOpenDownloadsHeader.Width, 17);
+                right = btnOpenDownloadsHeader.Left - 8;
+                btnUpdateEngine.Location = new Point(right - btnUpdateEngine.Width, 17);
+                right = btnUpdateEngine.Left - 8;
+                btnCheckAppUpdate.Location = new Point(right - btnCheckAppUpdate.Width, 17);
+                right = btnCheckAppUpdate.Left - 12;
+                lblEngineStatus.Location = new Point(Math.Max(260, right - lblEngineStatus.Width), 24);
+            };
 
             // Bottom Sponsor / Monetization Banner
             pnlAdBanner = new Panel
@@ -2334,6 +2360,7 @@ namespace WeLoadWindows
             lblAppSubtitle.Text = I18n.T("app_subtitle");
             btnOpenDownloadsHeader.Text = I18n.T("btn_downloads_folder");
             btnUpdateEngine.Text = I18n.T("btn_update_engine");
+            if (btnCheckAppUpdate != null) btnCheckAppUpdate.Text = I18n.T("btn_app_update");
             chkAutoClipboard.Text = I18n.T("auto_grab_chk");
             chkUseBrowserCookies.Text = I18n.T("cookies_chk");
             chkAllowMixPlaylist.Text = I18n.T("chk_mix");
@@ -2472,7 +2499,7 @@ namespace WeLoadWindows
             return low.Contains("music.youtube.com") ||
                    low.Contains("soundcloud.com") || low.Contains("on.soundcloud.com") ||
                    low.Contains("bandcamp.com") ||
-                   low.Contains("audiomack.com") || low.Contains("mixcloud.com") || low.Contains("open.spotify.com") ||
+                   low.Contains("audiomack.com") || low.Contains("mixcloud.com") || low.Contains("open.spotify.com") || low.Contains("spotify.link") ||
                    clean.EndsWith(".mp3") || clean.EndsWith(".m4a") || clean.EndsWith(".flac") ||
                    clean.EndsWith(".wav") || clean.EndsWith(".opus") || clean.EndsWith(".ogg") || clean.EndsWith(".aac");
         }
@@ -2514,7 +2541,7 @@ namespace WeLoadWindows
             {
                 var bareMatch = Regex.Match(
                     text,
-                    @"(?:^|\s)((?:www\.|m\.|(?:music\.youtube\.com|youtube\.com|youtu\.be|soundcloud\.com|on\.soundcloud\.com|bandcamp\.com|audiomack\.com|mixcloud\.com|open\.spotify\.com|facebook\.com|fb\.watch|instagram\.com|instagr\.am|threads\.net|threads\.com|linkedin\.com|x\.com|twitter\.com|tiktok\.com|reddit\.com|vimeo\.com|dailymotion\.com)/)\S+)",
+                    @"(?:^|\s)((?:www\.|m\.|(?:music\.youtube\.com|youtube\.com|youtu\.be|soundcloud\.com|on\.soundcloud\.com|bandcamp\.com|audiomack\.com|mixcloud\.com|open\.spotify\.com|spotify\.link|facebook\.com|fb\.watch|instagram\.com|instagr\.am|threads\.net|threads\.com|linkedin\.com|x\.com|twitter\.com|tiktok\.com|reddit\.com|vimeo\.com|dailymotion\.com|dai\.ly)/)\S+)",
                     RegexOptions.IgnoreCase);
                 if (bareMatch.Success)
                 {
@@ -2544,7 +2571,7 @@ namespace WeLoadWindows
             string[] hosts = new string[]
             {
                 "youtube.com/", "youtu.be/", "music.youtube.com/",
-                "soundcloud.com/", "on.soundcloud.com/", "bandcamp.com/", "audiomack.com/", "mixcloud.com/", "open.spotify.com/",
+                "soundcloud.com/", "on.soundcloud.com/", "bandcamp.com/", "audiomack.com/", "mixcloud.com/", "open.spotify.com/", "spotify.link/",
                 "facebook.com/", "fb.watch/", "fb.gg/", "fb.com/",
                 "instagram.com/", "instagr.am/",
                 "threads.net/", "threads.com/",
@@ -2553,7 +2580,7 @@ namespace WeLoadWindows
                 "tiktok.com/",
                 "reddit.com/", "redd.it/",
                 "pinterest.com/", "pin.it/",
-                "vimeo.com/", "dailymotion.com/", "twitch.tv/", "bilibili.com/", "rumble.com/", "odysee.com/", "bitchute.com/", "streamable.com/", "vk.com/", "ok.ru/"
+                "vimeo.com/", "dailymotion.com/", "dai.ly/", "twitch.tv/", "bilibili.com/", "rumble.com/", "odysee.com/", "bitchute.com/", "streamable.com/", "vk.com/", "ok.ru/"
             };
             foreach (string h in hosts)
             {
@@ -2766,6 +2793,161 @@ namespace WeLoadWindows
             });
         }
 
+        internal static bool IsNewerVersion(string remoteVersion, string localVersion)
+        {
+            string rClean = (remoteVersion ?? "").Trim().TrimStart('v', 'V');
+            string lClean = (localVersion ?? "").Trim().TrimStart('v', 'V');
+            string[] rParts = rClean.Split('.');
+            string[] lParts = lClean.Split('.');
+            int maxLen = Math.Max(rParts.Length, lParts.Length);
+            for (int i = 0; i < maxLen; i++)
+            {
+                int rv = 0;
+                int lv = 0;
+                if (i < rParts.Length)
+                {
+                    string digits = Regex.Replace(rParts[i], @"\D", "");
+                    int.TryParse(digits, out rv);
+                }
+                if (i < lParts.Length)
+                {
+                    string digits = Regex.Replace(lParts[i], @"\D", "");
+                    int.TryParse(digits, out lv);
+                }
+                if (rv != lv) return rv > lv;
+            }
+            return false;
+        }
+
+        private async Task CheckForAppUpdateAsync()
+        {
+            if (btnCheckAppUpdate == null) return;
+            btnCheckAppUpdate.Enabled = false;
+            string origText = btnCheckAppUpdate.Text;
+            btnCheckAppUpdate.Text = "⏳ Checking...";
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                string apiJson = await Task.Run(() =>
+                {
+                    var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/bistardigital/WeDown/releases/latest");
+                    req.Method = "GET";
+                    req.UserAgent = "WeLoad-Windows-Updater";
+                    req.Accept = "application/vnd.github+json";
+                    req.Timeout = 15000;
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        return sr.ReadToEnd();
+                    }
+                });
+
+                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var root = ser.Deserialize<Dictionary<string, object>>(apiJson);
+                string tagName = GetStr(root, "tag_name") ?? "";
+                string remoteVer = tagName.TrimStart('v', 'V');
+                if (!IsNewerVersion(remoteVer, AppVersion))
+                {
+                    MessageBox.Show(
+                        string.Format("You are already running the latest version (v{0}).", AppVersion),
+                        "WeLoad Up to Date",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+
+                string setupUrl = null;
+                string expectedSha256 = null;
+                if (root != null && root.ContainsKey("assets"))
+                {
+                    var assets = root["assets"] as System.Collections.ArrayList;
+                    if (assets != null)
+                    {
+                        foreach (var obj in assets)
+                        {
+                            var a = obj as Dictionary<string, object>;
+                            if (a == null) continue;
+                            string name = GetStr(a, "name") ?? "";
+                            if (string.Equals(name, "WeLoad-Setup.exe", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string dl = GetStr(a, "browser_download_url") ?? "";
+                                if (dl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    setupUrl = dl;
+                                    string digest = (GetStr(a, "digest") ?? "").Trim();
+                                    if (digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        expectedSha256 = digest.Substring(7).Trim().ToLowerInvariant();
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (string.IsNullOrEmpty(setupUrl))
+                {
+                    MessageBox.Show(
+                        string.Format("New version {0} is available on GitHub!\nNo WeLoad-Setup.exe asset was found.", tagName),
+                        "Update Available",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                    return;
+                }
+
+                string prompt = string.Format(
+                    "New version {0} is available (Current: v{1}).\n\nDownload and run WeLoad-Setup.exe now?",
+                    tagName, AppVersion);
+                if (MessageBox.Show(prompt, "WeLoad Update Available", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+                {
+                    return;
+                }
+
+                btnCheckAppUpdate.Text = "⬇ Downloading...";
+                string safeVer = SanitizeFileName(remoteVer.Length > 0 ? remoteVer : "latest");
+                string tempSetup = Path.Combine(Path.GetTempPath(), "WeLoad-Setup-" + safeVer + ".exe");
+                await Task.Run(() =>
+                {
+                    using (var wc = new WebClient())
+                    {
+                        wc.Headers.Add("User-Agent", "WeLoad-Windows-Updater");
+                        wc.DownloadFile(setupUrl, tempSetup);
+                    }
+                    if (!string.IsNullOrEmpty(expectedSha256) && expectedSha256.Length == 64)
+                    {
+                        using (var sha = System.Security.Cryptography.SHA256.Create())
+                        using (var fs = File.OpenRead(tempSetup))
+                        {
+                            byte[] hash = sha.ComputeHash(fs);
+                            var sb = new StringBuilder();
+                            for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
+                            if (!string.Equals(sb.ToString(), expectedSha256, StringComparison.OrdinalIgnoreCase))
+                            {
+                                try { File.Delete(tempSetup); } catch { }
+                                throw new Exception("Installer integrity check failed (SHA-256 mismatch).");
+                            }
+                        }
+                    }
+                });
+
+                Process.Start(new ProcessStartInfo(tempSetup) { UseShellExecute = true });
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Could not check/download app update:\n" + ex.Message, "Update Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                if (!IsDisposed && btnCheckAppUpdate != null)
+                {
+                    btnCheckAppUpdate.Enabled = true;
+                    btnCheckAppUpdate.Text = origText;
+                }
+            }
+        }
+
         private async Task UpdateEngineAsync()
         {
             lblEngineStatus.Text = I18n.T("engine_checking");
@@ -2822,7 +3004,8 @@ namespace WeLoadWindows
             string u = (url ?? "").ToLowerInvariant();
             if (u.Contains("/sets/") || u.Contains("/album/") || u.Contains("/playlist") ||
                 u.Contains("/browse/") || u.Contains("/channel/") || u.Contains("/@") ||
-                u.Contains("/c/") || u.Contains("/user/"))
+                u.Contains("/c/") || u.Contains("/user/") ||
+                (u.Contains("open.spotify.com/") && (u.Contains("/playlist/") || u.Contains("/album/"))))
             {
                 return false;
             }
@@ -2972,10 +3155,10 @@ namespace WeLoadWindows
 
                 if (firstEx != null)
                 {
-                    // Auto-retry with cookies.txt (if available), installed browser cookies, or generic cookie header
-                    if (!token.IsCancellationRequested && (useCookies || platform != SocialPlatform.YouTube))
+                    // Auto-retry with cookies.txt (if available — including YouTube), installed browser cookies, or generic cookie header
+                    string autoCookiesTxt = ResolveCookiesTxtFilePath();
+                    if (!token.IsCancellationRequested && (useCookies || !string.IsNullOrEmpty(autoCookiesTxt) || platform != SocialPlatform.YouTube))
                     {
-                        string autoCookiesTxt = ResolveCookiesTxtFilePath();
                         string fallbackExtraArg;
                         if (useCookies)
                         {
@@ -3041,7 +3224,12 @@ namespace WeLoadWindows
                         ex.Message.IndexOf("PhantomJS", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         ex.Message.IndexOf("Cannot parse data", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         ex.Message.IndexOf("login", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        ex.Message.IndexOf("logged-in", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        ex.Message.IndexOf("Sign in to confirm", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         ex.Message.IndexOf("Sign in", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        ex.Message.IndexOf("cookies", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        ex.Message.IndexOf("age", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        ex.Message.IndexOf("private", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         ex.Message.IndexOf("403", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         ex.Message.IndexOf("No downloadable", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         string.Equals(errLine, I18n.T("msg_no_info"), StringComparison.OrdinalIgnoreCase);
@@ -3901,11 +4089,12 @@ namespace WeLoadWindows
 
                 if (proc.ExitCode != 0 && string.IsNullOrEmpty(job.OutputFilePath))
                 {
-                    // 1. Auto-retry once with cookies.txt (if present) or Edge browser cookies on non-YouTube sites if cookies weren't used yet
-                    if (!useCookies && string.IsNullOrEmpty(job.BrowserCookies) && string.IsNullOrEmpty(job.CookieFilePath) && job.Platform != SocialPlatform.YouTube)
+                    // 1. Auto-retry once with cookies.txt (if present — including YouTube) or Edge browser cookies on non-YouTube sites
+                    string autoTxtRetry = ResolveCookiesTxtFilePath();
+                    if (!useCookies && string.IsNullOrEmpty(job.BrowserCookies) && string.IsNullOrEmpty(job.CookieFilePath) &&
+                        (!string.IsNullOrEmpty(autoTxtRetry) || job.Platform != SocialPlatform.YouTube))
                     {
-                        string autoTxt = ResolveCookiesTxtFilePath();
-                        job.BrowserCookies = !string.IsNullOrEmpty(autoTxt) ? ("file:" + autoTxt) : "edge";
+                        job.BrowserCookies = !string.IsNullOrEmpty(autoTxtRetry) ? ("file:" + autoTxtRetry) : "edge";
                         try
                         {
                             ExecuteYtDlpDownloadProcess(job, pathFile, true);
@@ -4038,6 +4227,10 @@ namespace WeLoadWindows
                     }
                 };
 
+                // Fast native platform fallback APIs when yt-dlp fails (Vimeo, Dailymotion, X/Twitter, TikTok, Spotify, Facebook, Instagram)
+                MediaMetadata nativeMeta = TryNativePlatformFallback(url, rawUrl ?? url, platform, fetchWebText);
+                if (nativeMeta != null) return nativeMeta;
+
                 string html = null;
                 try
                 {
@@ -4075,6 +4268,750 @@ namespace WeLoadWindows
             {
                 return null;
             }
+        }
+
+        private static string ResolveFinalRedirectUrl(string targetUrl)
+        {
+            try
+            {
+                var req = (HttpWebRequest)WebRequest.Create(targetUrl);
+                req.Method = "GET";
+                req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+                req.AllowAutoRedirect = true;
+                req.Timeout = 10000;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                {
+                    if (resp.ResponseUri != null) return resp.ResponseUri.ToString();
+                }
+            }
+            catch { }
+            return targetUrl;
+        }
+
+        private MediaMetadata TryNativePlatformFallback(
+            string url,
+            string rawUrl,
+            SocialPlatform platform,
+            Func<string, string, bool, string> fetchWebText)
+        {
+            string low = (url ?? "").ToLowerInvariant();
+            try
+            {
+                // 1. Vimeo player config API (bypasses logged-in web client error)
+                if (low.Contains("vimeo.com/"))
+                {
+                    var vm = Regex.Match(url, @"vimeo\.com/(?:video/|channels/[^/]+/|groups/[^/]+/videos/)?(\d+)", RegexOptions.IgnoreCase);
+                    if (vm.Success)
+                    {
+                        string cfgJson = fetchWebText("https://player.vimeo.com/video/" + vm.Groups[1].Value + "/config", url, false);
+                        var parsedVimeo = ParseVimeoConfigJson(url, rawUrl, cfgJson);
+                        if (parsedVimeo != null) return parsedVimeo;
+                    }
+                }
+
+                // 2. Dailymotion player metadata API (+ dai.ly short links)
+                if (low.Contains("dailymotion.com/") || low.Contains("dai.ly/"))
+                {
+                    string dmUrl = low.Contains("dai.ly/") ? ResolveFinalRedirectUrl(url) : url;
+                    var dm = Regex.Match(dmUrl, @"(?:dailymotion\.com/(?:video|embed/video)/|dai\.ly/)([A-Za-z0-9]+)", RegexOptions.IgnoreCase);
+                    if (dm.Success)
+                    {
+                        string metaJson = fetchWebText("https://www.dailymotion.com/player/metadata/video/" + dm.Groups[1].Value, dmUrl, false);
+                        var parsedDm = ParseDailymotionMetadataJson(dmUrl, rawUrl, metaJson);
+                        if (parsedDm != null) return parsedDm;
+                    }
+                }
+
+                // 3. X / Twitter via FxTwitter / VxTwitter JSON API
+                if (low.Contains("x.com/") || low.Contains("twitter.com/") || low.Contains("t.co/"))
+                {
+                    string xUrl = low.Contains("t.co/") ? ResolveFinalRedirectUrl(url) : url;
+                    var xm = Regex.Match(xUrl, @"(?:status|statuses)/(\d+)", RegexOptions.IgnoreCase);
+                    if (xm.Success)
+                    {
+                        string statusId = xm.Groups[1].Value;
+                        try
+                        {
+                            string fxJson = fetchWebText("https://api.fxtwitter.com/Twitter/status/" + statusId, xUrl, false);
+                            var parsedFx = ParseFxTwitterJson(xUrl, rawUrl, statusId, fxJson);
+                            if (parsedFx != null) return parsedFx;
+                        }
+                        catch { }
+                        try
+                        {
+                            string vxJson = fetchWebText("https://api.vxtwitter.com/Twitter/status/" + statusId, xUrl, false);
+                            var parsedVx = ParseVxTwitterJson(xUrl, rawUrl, statusId, vxJson);
+                            if (parsedVx != null) return parsedVx;
+                        }
+                        catch { }
+                    }
+                }
+
+                // 4. TikTok via TikWM HD API (watermark-free)
+                if (low.Contains("tiktok.com/"))
+                {
+                    string apiUrl = "https://www.tikwm.com/api/?url=" + Uri.EscapeDataString(url) + "&hd=1";
+                    string twJson = fetchWebText(apiUrl, url, false);
+                    var parsedTk = ParseTikwmJson(url, rawUrl, twJson);
+                    if (parsedTk != null) return parsedTk;
+                }
+
+                // 5. Spotify Track, Playlist & Album via Embed __NEXT_DATA__ / oEmbed
+                if (low.Contains("open.spotify.com/") || low.Contains("spotify.link/"))
+                {
+                    string spUrl = low.Contains("spotify.link/") ? ResolveFinalRedirectUrl(url) : url;
+                    var tm = Regex.Match(spUrl, @"open\.spotify\.com/(?:intl-[a-z-]+/)?track/([A-Za-z0-9]+)", RegexOptions.IgnoreCase);
+                    if (tm.Success)
+                    {
+                        try
+                        {
+                            string embedHtml = fetchWebText("https://open.spotify.com/embed/track/" + tm.Groups[1].Value, spUrl, false);
+                            var parsedSp = ParseSpotifyEmbedTrackHtml(spUrl, rawUrl, embedHtml);
+                            if (parsedSp != null) return parsedSp;
+                        }
+                        catch { }
+                        try
+                        {
+                            string oeJson = fetchWebText("https://open.spotify.com/oembed?url=" + Uri.EscapeDataString(spUrl), spUrl, false);
+                            var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                            var oe = ser.Deserialize<Dictionary<string, object>>(oeJson);
+                            string oeTitle = GetStr(oe, "title");
+                            if (!string.IsNullOrWhiteSpace(oeTitle))
+                            {
+                                return new MediaMetadata
+                                {
+                                    Url = "ytsearch1:" + oeTitle.Trim() + " audio",
+                                    RawInputUrl = rawUrl,
+                                    Platform = SocialPlatform.YouTube,
+                                    Title = oeTitle.Trim(),
+                                    Uploader = "Spotify",
+                                    Thumbnail = GetStr(oe, "thumbnail_url"),
+                                    IsAudioCentric = true,
+                                    VideoHeights = new List<int> { 1080 }
+                                };
+                            }
+                        }
+                        catch { }
+                    }
+                    var cm = Regex.Match(spUrl, @"open\.spotify\.com/(?:intl-[a-z-]+/)?(playlist|album)/([A-Za-z0-9]+)", RegexOptions.IgnoreCase);
+                    if (cm.Success)
+                    {
+                        string embedHtml = fetchWebText("https://open.spotify.com/embed/" + cm.Groups[1].Value.ToLowerInvariant() + "/" + cm.Groups[2].Value, spUrl, false);
+                        var parsedList = ParseSpotifyEmbedCollectionHtml(spUrl, rawUrl, embedHtml);
+                        if (parsedList != null) return parsedList;
+                    }
+                }
+
+                // 6. Facebook Watch / Reels / Video HTML fallback (desktop, mobile, plugins/video.php)
+                if (low.Contains("facebook.com/") || low.Contains("fb.watch/") || low.Contains("fb.com/") || low.Contains("fb.gg/"))
+                {
+                    string fbResolved = (low.Contains("/share/") || low.Contains("fb.watch/") || low.Contains("fb.com/")) ? ResolveFinalRedirectUrl(url) : url;
+                    string fbDesktop = fbResolved.Replace("://m.facebook.com/", "://www.facebook.com/").Replace("://web.facebook.com/", "://www.facebook.com/");
+                    string[] fbTargets = new string[]
+                    {
+                        fbDesktop,
+                        fbDesktop.Replace("://www.facebook.com/", "://m.facebook.com/"),
+                        "https://www.facebook.com/plugins/video.php?href=" + Uri.EscapeDataString(fbDesktop)
+                    };
+                    foreach (string tgt in fbTargets)
+                    {
+                        try
+                        {
+                            string fbHtml = fetchWebText(tgt, null, false);
+                            var parsedFb = ParseFacebookHtmlFallback(fbResolved, rawUrl, fbHtml);
+                            if (parsedFb != null) return parsedFb;
+                        }
+                        catch { }
+                    }
+                }
+
+                // 7. Instagram Embed / Captioned fallback
+                if (low.Contains("instagram.com/") || low.Contains("instagr.am/"))
+                {
+                    string igNorm = url.Replace("instagram.com/reels/", "instagram.com/reel/");
+                    var igm = Regex.Match(igNorm, @"instagram\.com/(?:[^/]+/)?(?:reel|p|tv)/([A-Za-z0-9_-]+)", RegexOptions.IgnoreCase);
+                    if (igm.Success)
+                    {
+                        string code = igm.Groups[1].Value;
+                        string embHtml = fetchWebText("https://www.instagram.com/p/" + code + "/embed/captioned/", igNorm, false);
+                        if (!string.IsNullOrWhiteSpace(embHtml))
+                        {
+                            string vUrl = null;
+                            string[] igPats = new string[]
+                            {
+                                @"""video_url""\s*:\s*""([^""]+)""",
+                                @"\\\""video_url\\\""\s*:\s*\\\""([^""\\]+)\\\""",
+                                @"class=""EmbeddedMediaVideo""[^>]*src=""([^""]+)"""
+                            };
+                            foreach (string pat in igPats)
+                            {
+                                var m = Regex.Match(embHtml, pat, RegexOptions.IgnoreCase);
+                                if (m.Success)
+                                {
+                                    string cand = UnescapeJsonUrl(m.Groups[1].Value);
+                                    if (cand.StartsWith("http", StringComparison.OrdinalIgnoreCase)) { vUrl = cand; break; }
+                                }
+                            }
+                            if (!string.IsNullOrEmpty(vUrl))
+                            {
+                                string thumb = null;
+                                var tm = Regex.Match(embHtml, @"""display_url""\s*:\s*""([^""]+)""", RegexOptions.IgnoreCase);
+                                if (tm.Success) thumb = UnescapeJsonUrl(tm.Groups[1].Value);
+                                return new MediaMetadata
+                                {
+                                    Url = vUrl,
+                                    RawInputUrl = rawUrl,
+                                    Platform = SocialPlatform.Instagram,
+                                    Title = "Instagram Video (" + code + ")",
+                                    Uploader = "Instagram",
+                                    Thumbnail = thumb,
+                                    VideoHeights = new List<int> { 1080, 720 },
+                                    StreamByHeight = new Dictionary<int, string> { { 1080, vUrl }, { 720, vUrl } }
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        internal static MediaMetadata ParseVimeoConfigJson(string pageUrl, string rawUrl, string configJson)
+        {
+            if (string.IsNullOrWhiteSpace(configJson) || !configJson.TrimStart().StartsWith("{")) return null;
+            try
+            {
+                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var root = ser.Deserialize<Dictionary<string, object>>(configJson);
+                if (root == null) return null;
+                var videoObj = root.ContainsKey("video") ? root["video"] as Dictionary<string, object> : null;
+                string title = GetStr(videoObj, "title") ?? "Vimeo Video";
+                long durSec = GetLong(videoObj, "duration");
+                string thumb = null;
+                if (videoObj != null && videoObj.ContainsKey("thumbs"))
+                {
+                    var thumbs = videoObj["thumbs"] as Dictionary<string, object>;
+                    thumb = GetStr(thumbs, "1280") ?? GetStr(thumbs, "960") ?? GetStr(thumbs, "640") ?? GetStr(thumbs, "base");
+                }
+                string uploader = "Vimeo";
+                if (videoObj != null && videoObj.ContainsKey("owner"))
+                {
+                    var owner = videoObj["owner"] as Dictionary<string, object>;
+                    string oname = GetStr(owner, "name");
+                    if (!string.IsNullOrWhiteSpace(oname)) uploader = oname;
+                }
+
+                var reqObj = root.ContainsKey("request") ? root["request"] as Dictionary<string, object> : null;
+                var filesObj = reqObj != null && reqObj.ContainsKey("files") ? reqObj["files"] as Dictionary<string, object> : null;
+                var qMap = new Dictionary<int, string>();
+                if (filesObj != null && filesObj.ContainsKey("progressive"))
+                {
+                    var prog = filesObj["progressive"] as System.Collections.ArrayList;
+                    if (prog != null)
+                    {
+                        foreach (var item in prog)
+                        {
+                            var p = item as Dictionary<string, object>;
+                            string vUrl = GetStr(p, "url");
+                            if (string.IsNullOrWhiteSpace(vUrl) || !vUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                            int h = (int)GetLong(p, "height");
+                            if (h <= 0) h = 720;
+                            if (!qMap.ContainsKey(h)) qMap[h] = vUrl;
+                        }
+                    }
+                }
+                if (qMap.Count == 0 && filesObj != null && filesObj.ContainsKey("hls"))
+                {
+                    var hlsObj = filesObj["hls"] as Dictionary<string, object>;
+                    var cdns = hlsObj != null && hlsObj.ContainsKey("cdns") ? hlsObj["cdns"] as Dictionary<string, object> : null;
+                    if (cdns != null)
+                    {
+                        foreach (var kv in cdns)
+                        {
+                            var cObj = kv.Value as Dictionary<string, object>;
+                            string u = GetStr(cObj, "url");
+                            if (!string.IsNullOrWhiteSpace(u) && u.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                            {
+                                qMap[1080] = u;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (qMap.Count == 0) return null;
+                var heights = qMap.Keys.OrderByDescending(k => k).ToList();
+                return new MediaMetadata
+                {
+                    Url = qMap[heights[0]],
+                    RawInputUrl = rawUrl ?? pageUrl,
+                    Platform = SocialPlatform.TikTokOrOther,
+                    Title = title,
+                    Uploader = uploader,
+                    Thumbnail = thumb,
+                    DurationSec = durSec,
+                    VideoHeights = heights,
+                    StreamByHeight = qMap
+                };
+            }
+            catch { return null; }
+        }
+
+        internal static MediaMetadata ParseDailymotionMetadataJson(string pageUrl, string rawUrl, string metaJson)
+        {
+            if (string.IsNullOrWhiteSpace(metaJson) || !metaJson.TrimStart().StartsWith("{")) return null;
+            try
+            {
+                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var root = ser.Deserialize<Dictionary<string, object>>(metaJson);
+                if (root == null) return null;
+                string title = GetStr(root, "title") ?? "Dailymotion Video";
+                long durSec = GetLong(root, "duration");
+                string uploader = "Dailymotion";
+                if (root.ContainsKey("owner"))
+                {
+                    var owner = root["owner"] as Dictionary<string, object>;
+                    string sn = GetStr(owner, "screenname");
+                    if (!string.IsNullOrWhiteSpace(sn)) uploader = sn;
+                }
+                string thumb = null;
+                if (root.ContainsKey("posters"))
+                {
+                    var posters = root["posters"] as Dictionary<string, object>;
+                    thumb = GetStr(posters, "1080") ?? GetStr(posters, "720") ?? GetStr(posters, "480") ?? GetStr(posters, "360");
+                }
+                var qualities = root.ContainsKey("qualities") ? root["qualities"] as Dictionary<string, object> : null;
+                if (qualities == null) return null;
+                var qMap = new Dictionary<int, string>();
+                foreach (var kv in qualities)
+                {
+                    var arr = kv.Value as System.Collections.ArrayList;
+                    if (arr == null) continue;
+                    foreach (var obj in arr)
+                    {
+                        var d = obj as Dictionary<string, object>;
+                        string u = GetStr(d, "url");
+                        if (string.IsNullOrWhiteSpace(u) || !u.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                        string type = (GetStr(d, "type") ?? "").ToLowerInvariant();
+                        int h = 1080;
+                        if (!string.Equals(kv.Key, "auto", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string digits = Regex.Replace(kv.Key ?? "", @"\D", "");
+                            if (!int.TryParse(digits, out h) || h < 144) h = 720;
+                        }
+                        if (!qMap.ContainsKey(h) || type.Contains("mp4")) qMap[h] = u;
+                    }
+                }
+                if (qMap.Count == 0) return null;
+                var heights = qMap.Keys.OrderByDescending(k => k).ToList();
+                return new MediaMetadata
+                {
+                    Url = qMap[heights[0]],
+                    RawInputUrl = rawUrl ?? pageUrl,
+                    Platform = SocialPlatform.TikTokOrOther,
+                    Title = title,
+                    Uploader = uploader,
+                    Thumbnail = thumb,
+                    DurationSec = durSec,
+                    VideoHeights = heights,
+                    StreamByHeight = qMap
+                };
+            }
+            catch { return null; }
+        }
+
+        internal static MediaMetadata ParseFxTwitterJson(string pageUrl, string rawUrl, string statusId, string apiJson)
+        {
+            if (string.IsNullOrWhiteSpace(apiJson) || !apiJson.TrimStart().StartsWith("{")) return null;
+            try
+            {
+                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var root = ser.Deserialize<Dictionary<string, object>>(apiJson);
+                var tweet = root != null && root.ContainsKey("tweet") ? root["tweet"] as Dictionary<string, object> : null;
+                if (tweet == null) return null;
+                string rawText = GetStr(tweet, "text") ?? ("X Video (" + statusId + ")");
+                string title = rawText.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? rawText;
+                if (title.Length > 100) title = title.Substring(0, 100);
+                var author = tweet.ContainsKey("author") ? tweet["author"] as Dictionary<string, object> : null;
+                string uploader = GetStr(author, "name") ?? GetStr(author, "screen_name") ?? "X (Twitter)";
+                var media = tweet.ContainsKey("media") ? tweet["media"] as Dictionary<string, object> : null;
+                if (media == null) return null;
+                Dictionary<string, object> videoObj = null;
+                if (media.ContainsKey("videos"))
+                {
+                    var vids = media["videos"] as System.Collections.ArrayList;
+                    if (vids != null && vids.Count > 0) videoObj = vids[0] as Dictionary<string, object>;
+                }
+                if (videoObj == null && media.ContainsKey("all"))
+                {
+                    var all = media["all"] as System.Collections.ArrayList;
+                    if (all != null)
+                    {
+                        foreach (var item in all)
+                        {
+                            var d = item as Dictionary<string, object>;
+                            string tp = (GetStr(d, "type") ?? "").ToLowerInvariant();
+                            string iu = GetStr(d, "url") ?? "";
+                            if (tp == "video" || tp == "gif" || iu.IndexOf(".mp4", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                videoObj = d;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (videoObj == null) return null;
+
+                var qMap = new Dictionary<int, string>();
+                if (videoObj.ContainsKey("variants"))
+                {
+                    var vars = videoObj["variants"] as System.Collections.ArrayList;
+                    if (vars != null)
+                    {
+                        foreach (var vItem in vars)
+                        {
+                            var v = vItem as Dictionary<string, object>;
+                            string ct = (GetStr(v, "content_type") ?? "").ToLowerInvariant();
+                            string vu = GetStr(v, "url") ?? "";
+                            if (!vu.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (ct.Contains("mp4") || vu.IndexOf(".mp4", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                int h = 720;
+                                var rm = Regex.Match(vu, @"/(\d{3,4})x(\d{3,4})/");
+                                if (rm.Success) h = Math.Min(int.Parse(rm.Groups[1].Value), int.Parse(rm.Groups[2].Value));
+                                if (!qMap.ContainsKey(h)) qMap[h] = vu;
+                            }
+                        }
+                    }
+                }
+                string direct = GetStr(videoObj, "url");
+                if (qMap.Count == 0 && !string.IsNullOrWhiteSpace(direct) && direct.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    qMap[720] = direct;
+                }
+                if (qMap.Count == 0) return null;
+                var heights = qMap.Keys.OrderByDescending(k => k).ToList();
+                return new MediaMetadata
+                {
+                    Url = qMap[heights[0]],
+                    RawInputUrl = rawUrl ?? pageUrl,
+                    Platform = SocialPlatform.TwitterX,
+                    Title = title.Trim(),
+                    Uploader = uploader,
+                    Thumbnail = GetStr(videoObj, "thumbnail_url"),
+                    DurationSec = GetLong(videoObj, "duration"),
+                    VideoHeights = heights,
+                    StreamByHeight = qMap
+                };
+            }
+            catch { return null; }
+        }
+
+        internal static MediaMetadata ParseVxTwitterJson(string pageUrl, string rawUrl, string statusId, string apiJson)
+        {
+            if (string.IsNullOrWhiteSpace(apiJson) || !apiJson.TrimStart().StartsWith("{")) return null;
+            try
+            {
+                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var root = ser.Deserialize<Dictionary<string, object>>(apiJson);
+                if (root == null || !root.ContainsKey("media_extended")) return null;
+                var arr = root["media_extended"] as System.Collections.ArrayList;
+                if (arr == null) return null;
+                foreach (var obj in arr)
+                {
+                    var d = obj as Dictionary<string, object>;
+                    string tp = (GetStr(d, "type") ?? "").ToLowerInvariant();
+                    string vu = GetStr(d, "url") ?? "";
+                    if ((tp == "video" || tp == "gif" || vu.IndexOf(".mp4", StringComparison.OrdinalIgnoreCase) >= 0) &&
+                        vu.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string title = GetStr(root, "text") ?? ("X Video (" + statusId + ")");
+                        title = title.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? title;
+                        if (title.Length > 100) title = title.Substring(0, 100);
+                        return new MediaMetadata
+                        {
+                            Url = vu,
+                            RawInputUrl = rawUrl ?? pageUrl,
+                            Platform = SocialPlatform.TwitterX,
+                            Title = title.Trim(),
+                            Uploader = GetStr(root, "user_name") ?? GetStr(root, "user_screen_name") ?? "X (Twitter)",
+                            Thumbnail = GetStr(d, "thumbnail_url"),
+                            VideoHeights = new List<int> { 720 },
+                            StreamByHeight = new Dictionary<int, string> { { 720, vu } }
+                        };
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        internal static MediaMetadata ParseTikwmJson(string pageUrl, string rawUrl, string apiJson)
+        {
+            if (string.IsNullOrWhiteSpace(apiJson) || !apiJson.TrimStart().StartsWith("{")) return null;
+            try
+            {
+                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var root = ser.Deserialize<Dictionary<string, object>>(apiJson);
+                var data = root != null && root.ContainsKey("data") ? root["data"] as Dictionary<string, object> : null;
+                if (data == null) return null;
+                string hd = GetStr(data, "hdplay");
+                string sd = GetStr(data, "play") ?? GetStr(data, "wmplay");
+                if (!string.IsNullOrWhiteSpace(hd) && !hd.StartsWith("http", StringComparison.OrdinalIgnoreCase)) hd = "https://www.tikwm.com" + hd;
+                if (!string.IsNullOrWhiteSpace(sd) && !sd.StartsWith("http", StringComparison.OrdinalIgnoreCase)) sd = "https://www.tikwm.com" + sd;
+                if (string.IsNullOrWhiteSpace(hd) && string.IsNullOrWhiteSpace(sd)) return null;
+                var qMap = new Dictionary<int, string>();
+                if (!string.IsNullOrWhiteSpace(hd)) qMap[1080] = hd;
+                if (!string.IsNullOrWhiteSpace(sd)) qMap[720] = sd;
+                var heights = qMap.Keys.OrderByDescending(k => k).ToList();
+                string title = GetStr(data, "title");
+                if (string.IsNullOrWhiteSpace(title)) title = "TikTok Video";
+                string author = "TikTok";
+                if (data.ContainsKey("author"))
+                {
+                    var aObj = data["author"] as Dictionary<string, object>;
+                    string nick = GetStr(aObj, "nickname");
+                    if (!string.IsNullOrWhiteSpace(nick)) author = nick;
+                }
+                string cover = GetStr(data, "origin_cover") ?? GetStr(data, "cover");
+                if (!string.IsNullOrWhiteSpace(cover) && !cover.StartsWith("http", StringComparison.OrdinalIgnoreCase)) cover = "https://www.tikwm.com" + cover;
+                return new MediaMetadata
+                {
+                    Url = qMap[heights[0]],
+                    RawInputUrl = rawUrl ?? pageUrl,
+                    Platform = SocialPlatform.TikTokOrOther,
+                    Title = title.Trim(),
+                    Uploader = author,
+                    Thumbnail = cover,
+                    DurationSec = GetLong(data, "duration"),
+                    VideoHeights = heights,
+                    StreamByHeight = qMap
+                };
+            }
+            catch { return null; }
+        }
+
+        internal static MediaMetadata ParseSpotifyEmbedTrackHtml(string pageUrl, string rawUrl, string embedHtml)
+        {
+            if (string.IsNullOrWhiteSpace(embedHtml)) return null;
+            try
+            {
+                var nm = Regex.Match(embedHtml, @"<script\s+id=['""]__NEXT_DATA__['""][^>]*>([\s\S]*?)</script>", RegexOptions.IgnoreCase);
+                if (!nm.Success) return null;
+                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var root = ser.Deserialize<Dictionary<string, object>>(nm.Groups[1].Value);
+                var props = root != null && root.ContainsKey("props") ? root["props"] as Dictionary<string, object> : null;
+                var pageProps = props != null && props.ContainsKey("pageProps") ? props["pageProps"] as Dictionary<string, object> : null;
+                var state = pageProps != null && pageProps.ContainsKey("state") ? pageProps["state"] as Dictionary<string, object> : null;
+                var data = state != null && state.ContainsKey("data") ? state["data"] as Dictionary<string, object> : null;
+                var entity = data != null && data.ContainsKey("entity") ? data["entity"] as Dictionary<string, object> : null;
+                if (entity == null) return null;
+
+                string cleanTitle = (GetStr(entity, "name") ?? GetStr(entity, "title") ?? "").Trim();
+                if (string.IsNullOrEmpty(cleanTitle)) return null;
+                var artistNames = new List<string>();
+                if (entity.ContainsKey("artists"))
+                {
+                    var artists = entity["artists"] as System.Collections.ArrayList;
+                    if (artists != null)
+                    {
+                        foreach (var a in artists)
+                        {
+                            string an = GetStr(a as Dictionary<string, object>, "name");
+                            if (!string.IsNullOrWhiteSpace(an)) artistNames.Add(an.Trim());
+                        }
+                    }
+                }
+                string artist = artistNames.Count > 0 ? string.Join(", ", artistNames) : (GetStr(entity, "subtitle") ?? "Spotify").Trim();
+                if (string.IsNullOrEmpty(artist)) artist = "Spotify";
+                long durRaw = GetLong(entity, "duration");
+                long durSec = durRaw > 1000L ? durRaw / 1000L : durRaw;
+
+                string cover = null;
+                var vis = entity.ContainsKey("visualIdentity") ? entity["visualIdentity"] as Dictionary<string, object> : null;
+                var imgs = vis != null && vis.ContainsKey("image") ? vis["image"] as System.Collections.ArrayList : null;
+                if (imgs != null)
+                {
+                    long bestDim = -1;
+                    foreach (var imgObj in imgs)
+                    {
+                        var id = imgObj as Dictionary<string, object>;
+                        long dim = Math.Max(GetLong(id, "maxHeight"), GetLong(id, "maxWidth"));
+                        string iu = GetStr(id, "url");
+                        if (!string.IsNullOrWhiteSpace(iu) && dim >= bestDim)
+                        {
+                            bestDim = dim;
+                            cover = iu;
+                        }
+                    }
+                }
+                string fullTitle = (artist != "Spotify" && cleanTitle.IndexOf(artist, StringComparison.OrdinalIgnoreCase) < 0)
+                    ? (artist + " - " + cleanTitle)
+                    : cleanTitle;
+                return new MediaMetadata
+                {
+                    Url = "ytsearch1:" + fullTitle + " audio",
+                    RawInputUrl = rawUrl ?? pageUrl,
+                    Platform = SocialPlatform.YouTube,
+                    Title = fullTitle,
+                    Uploader = artist,
+                    Thumbnail = cover,
+                    DurationSec = durSec,
+                    IsAudioCentric = true,
+                    VideoHeights = new List<int> { 1080 }
+                };
+            }
+            catch { return null; }
+        }
+
+        internal static MediaMetadata ParseSpotifyEmbedCollectionHtml(string pageUrl, string rawUrl, string embedHtml)
+        {
+            if (string.IsNullOrWhiteSpace(embedHtml)) return null;
+            try
+            {
+                var nm = Regex.Match(embedHtml, @"<script\s+id=['""]__NEXT_DATA__['""][^>]*>([\s\S]*?)</script>", RegexOptions.IgnoreCase);
+                if (!nm.Success) return null;
+                var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var root = ser.Deserialize<Dictionary<string, object>>(nm.Groups[1].Value);
+                var props = root != null && root.ContainsKey("props") ? root["props"] as Dictionary<string, object> : null;
+                var pageProps = props != null && props.ContainsKey("pageProps") ? props["pageProps"] as Dictionary<string, object> : null;
+                var state = pageProps != null && pageProps.ContainsKey("state") ? pageProps["state"] as Dictionary<string, object> : null;
+                var data = state != null && state.ContainsKey("data") ? state["data"] as Dictionary<string, object> : null;
+                var entity = data != null && data.ContainsKey("entity") ? data["entity"] as Dictionary<string, object> : null;
+                if (entity == null || !entity.ContainsKey("trackList")) return null;
+
+                var trackList = entity["trackList"] as System.Collections.ArrayList;
+                if (trackList == null || trackList.Count == 0) return null;
+
+                string listTitle = (GetStr(entity, "name") ?? GetStr(entity, "title") ?? "Spotify Playlist").Trim();
+                string cover = null;
+                var vis = entity.ContainsKey("visualIdentity") ? entity["visualIdentity"] as Dictionary<string, object> : null;
+                var imgs = vis != null && vis.ContainsKey("image") ? vis["image"] as System.Collections.ArrayList : null;
+                if (imgs != null && imgs.Count > 0)
+                {
+                    long bestDim = -1;
+                    foreach (var imgObj in imgs)
+                    {
+                        var id = imgObj as Dictionary<string, object>;
+                        long dim = Math.Max(GetLong(id, "maxHeight"), GetLong(id, "maxWidth"));
+                        string iu = GetStr(id, "url");
+                        if (!string.IsNullOrWhiteSpace(iu) && dim >= bestDim) { bestDim = dim; cover = iu; }
+                    }
+                }
+
+                var entries = new List<PlaylistEntryItem>();
+                int idx = 0;
+                foreach (var tObj in trackList)
+                {
+                    var t = tObj as Dictionary<string, object>;
+                    if (t == null) continue;
+                    string tTitle = (GetStr(t, "title") ?? "").Trim();
+                    if (string.IsNullOrEmpty(tTitle)) continue;
+                    idx++;
+                    string tArtist = (GetStr(t, "subtitle") ?? "").Replace('\u00A0', ' ').Trim();
+                    string uri = GetStr(t, "uri") ?? "";
+                    string id = uri.StartsWith("spotify:track:", StringComparison.OrdinalIgnoreCase) ? uri.Substring("spotify:track:".Length) : idx.ToString();
+                    long durRaw = GetLong(t, "duration");
+                    long durSec = durRaw > 1000L ? durRaw / 1000L : durRaw;
+                    string displayTitle = (!string.IsNullOrEmpty(tArtist) && tTitle.IndexOf(tArtist, StringComparison.OrdinalIgnoreCase) < 0)
+                        ? (tArtist + " - " + tTitle)
+                        : tTitle;
+                    entries.Add(new PlaylistEntryItem
+                    {
+                        Id = id,
+                        Title = displayTitle,
+                        Url = "ytsearch1:" + displayTitle + " audio",
+                        DurationSec = durSec,
+                        Uploader = string.IsNullOrEmpty(tArtist) ? "Spotify" : tArtist,
+                        Thumbnail = cover
+                    });
+                }
+                if (entries.Count == 0) return null;
+                return new MediaMetadata
+                {
+                    Url = pageUrl,
+                    RawInputUrl = rawUrl ?? pageUrl,
+                    Platform = SocialPlatform.YouTube,
+                    Title = listTitle,
+                    Uploader = GetStr(entity, "subtitle") ?? "Spotify",
+                    Thumbnail = cover,
+                    DurationSec = entries.Sum(e => e.DurationSec),
+                    IsPlaylist = true,
+                    IsAudioCentric = true,
+                    Entries = entries
+                };
+            }
+            catch { return null; }
+        }
+
+        internal static MediaMetadata ParseFacebookHtmlFallback(string pageUrl, string rawUrl, string html)
+        {
+            if (string.IsNullOrWhiteSpace(html)) return null;
+            string hd = null;
+            string sd = null;
+            string[] hdPats = new string[]
+            {
+                @"""browser_native_hd_url""\s*:\s*""([^""]+)""",
+                @"""playable_url_quality_hd""\s*:\s*""([^""]+)""",
+                @"""hd_src_no_ratelimit""\s*:\s*""([^""]+)""",
+                @"""hd_src""\s*:\s*""([^""]+)"""
+            };
+            string[] sdPats = new string[]
+            {
+                @"""browser_native_sd_url""\s*:\s*""([^""]+)""",
+                @"""playable_url""\s*:\s*""([^""]+)""",
+                @"""sd_src_no_ratelimit""\s*:\s*""([^""]+)""",
+                @"""sd_src""\s*:\s*""([^""]+)"""
+            };
+            foreach (string pat in hdPats)
+            {
+                var m = Regex.Match(html, pat, RegexOptions.IgnoreCase);
+                if (m.Success) { string u = UnescapeJsonUrl(m.Groups[1].Value); if (u.StartsWith("http", StringComparison.OrdinalIgnoreCase)) { hd = u; break; } }
+            }
+            foreach (string pat in sdPats)
+            {
+                var m = Regex.Match(html, pat, RegexOptions.IgnoreCase);
+                if (m.Success) { string u = UnescapeJsonUrl(m.Groups[1].Value); if (u.StartsWith("http", StringComparison.OrdinalIgnoreCase)) { sd = u; break; } }
+            }
+            foreach (Match om in Regex.Matches(html, @"\{[^{}]*""progressive_url""\s*:\s*""([^""]+)""[^{}]*(?:\{[^{}]*\}[^{}]*)?\}", RegexOptions.IgnoreCase))
+            {
+                string pu = UnescapeJsonUrl(om.Groups[1].Value);
+                if (!pu.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                bool isHd = Regex.IsMatch(om.Value, @"""quality""\s*:\s*""HD""", RegexOptions.IgnoreCase);
+                bool isSd = Regex.IsMatch(om.Value, @"""quality""\s*:\s*""SD""", RegexOptions.IgnoreCase);
+                if (isHd && hd == null) hd = pu;
+                else if (isSd && sd == null) sd = pu;
+                else if (sd == null && hd == null) sd = pu;
+            }
+            if (hd == null && sd == null)
+            {
+                string ogV = ExtractHtmlMeta(html, "og:video:secure_url") ?? ExtractHtmlMeta(html, "og:video");
+                if (!string.IsNullOrWhiteSpace(ogV))
+                {
+                    string unesc = UnescapeJsonUrl(ogV);
+                    if (unesc.IndexOf(".mp4", StringComparison.OrdinalIgnoreCase) >= 0 || unesc.IndexOf("fbcdn.net", StringComparison.OrdinalIgnoreCase) >= 0)
+                        sd = unesc;
+                }
+            }
+            if (hd == null && sd == null) return null;
+            var qMap = new Dictionary<int, string>();
+            if (hd != null) qMap[1080] = hd;
+            if (sd != null) qMap[720] = sd;
+            var heights = qMap.Keys.OrderByDescending(k => k).ToList();
+            string title = ExtractHtmlMeta(html, "og:title") ?? ExtractHtmlMeta(html, "twitter:title") ?? "Facebook Video";
+            title = WebUtility.HtmlDecode(Regex.Replace(title, @"\s+", " ").Trim());
+            string thumb = ExtractHtmlMeta(html, "og:image");
+            return new MediaMetadata
+            {
+                Url = qMap[heights[0]],
+                RawInputUrl = rawUrl ?? pageUrl,
+                Platform = SocialPlatform.Facebook,
+                Title = title,
+                Uploader = "Facebook",
+                Thumbnail = !string.IsNullOrWhiteSpace(thumb) ? UnescapeJsonUrl(thumb) : null,
+                VideoHeights = heights,
+                StreamByHeight = qMap
+            };
         }
 
         internal static string EpornerHashToBase36(string hexHash)
@@ -5933,10 +6870,13 @@ namespace WeLoadWindows
         private Button btnGo;
         private Button btnLoadQualities;
         private Button btnDownloadNow;
+        private CheckBox chkKeepLogin;
         private Label lblStatus;
         private Panel pnlWebHost;
         private WebView2 webView;
         private System.Windows.Forms.Timer probeTimer;
+        private readonly string keepLoginCfgPath;
+        private bool keepLoginSession = false;
 
         private bool isWebViewReady = false;
         private bool isGrabbing = false;
@@ -5955,9 +6895,23 @@ namespace WeLoadWindows
         {
             ownerForm = owner;
             pendingInitialUrl = string.IsNullOrWhiteSpace(initialUrl) ? "https://duckduckgo.com/" : initialUrl.Trim();
-            tempUserDataDir = Path.Combine(Path.GetTempPath(), "weload_wv2_fresh_" + Guid.NewGuid().ToString("N"));
+            string dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WeLoadWindows");
+            Directory.CreateDirectory(dataDir);
+            keepLoginCfgPath = Path.Combine(dataDir, "browser_keep_login.cfg");
+            try
+            {
+                if (File.Exists(keepLoginCfgPath))
+                    keepLoginSession = File.ReadAllText(keepLoginCfgPath, Encoding.UTF8).Trim() == "1";
+            }
+            catch { keepLoginSession = false; }
 
-            Text = "WeLoad — Built-in Browser (Fresh No-Cache Session)";
+            tempUserDataDir = keepLoginSession
+                ? Path.Combine(dataDir, "wv2_persistent")
+                : Path.Combine(Path.GetTempPath(), "weload_wv2_fresh_" + Guid.NewGuid().ToString("N"));
+
+            Text = keepLoginSession
+                ? "WeLoad — Built-in Browser (Saved Login Session)"
+                : "WeLoad — Built-in Browser (Fresh No-Cache Session)";
             Size = new Size(1180, 760);
             MinimumSize = new Size(820, 520);
             StartPosition = FormStartPosition.CenterScreen;
@@ -6050,14 +7004,39 @@ namespace WeLoadWindows
             lblStatus = new Label
             {
                 Location = new Point(12, 47),
-                Size = new Size(1140, 22),
+                Size = new Size(980, 22),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Font = new Font("Segoe UI", 8.8f),
                 ForeColor = TextMuted,
                 AutoEllipsis = true,
-                Text = "🔒 Fresh no-cache browser session — Open any video page and click '⬇ Download Video' or '🔍 Qualities'."
+                Text = keepLoginSession
+                    ? "🔓 Saved Login Session — Open any video page and click '⬇ Download Video' or '🔍 Qualities'."
+                    : "🔒 Fresh no-cache browser session — Open any video page and click '⬇ Download Video' or '🔍 Qualities'."
             };
             pnlTop.Controls.Add(lblStatus);
+
+            chkKeepLogin = new CheckBox
+            {
+                Text = "🔒 Keep Login",
+                Font = new Font("Segoe UI", 8.6f),
+                ForeColor = TextMuted,
+                AutoSize = true,
+                Checked = keepLoginSession,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Location = new Point(1040, 46)
+            };
+            chkKeepLogin.CheckedChanged += (s, e) =>
+            {
+                keepLoginSession = chkKeepLogin.Checked;
+                try { File.WriteAllText(keepLoginCfgPath, keepLoginSession ? "1" : "0", Encoding.UTF8); } catch { }
+                Text = keepLoginSession
+                    ? "WeLoad — Built-in Browser (Saved Login Session)"
+                    : "WeLoad — Built-in Browser (Fresh No-Cache Session)";
+                lblStatus.Text = keepLoginSession
+                    ? "🔓 Saved Login enabled (applies on next Browser open) — Login stays saved for FB / IG / YT Music."
+                    : "🔒 Fresh session enabled (applies on next Browser open) — Cache & cookies clear when closed.";
+            };
+            pnlTop.Controls.Add(chkKeepLogin);
 
             pnlTop.Resize += (s, e) =>
             {
@@ -6069,6 +7048,11 @@ namespace WeLoadWindows
                 btnGo.Location = new Point(right - btnGo.Width, 8);
                 right = btnGo.Left - 6;
                 txtAddress.Width = Math.Max(160, right - txtAddress.Left);
+                if (chkKeepLogin != null)
+                {
+                    chkKeepLogin.Location = new Point(pnlTop.ClientSize.Width - chkKeepLogin.Width - 12, 46);
+                    lblStatus.Width = Math.Max(160, chkKeepLogin.Left - lblStatus.Left - 8);
+                }
             };
 
             pnlWebHost = new Panel
@@ -6610,23 +7594,26 @@ namespace WeLoadWindows
             }
             catch { }
 
-            string dirToClean = tempUserDataDir;
-            Task.Run(() =>
+            if (!keepLoginSession)
             {
-                for (int i = 0; i < 6; i++)
+                string dirToClean = tempUserDataDir;
+                Task.Run(() =>
                 {
-                    Thread.Sleep(600);
-                    try
+                    for (int i = 0; i < 6; i++)
                     {
-                        if (Directory.Exists(dirToClean))
+                        Thread.Sleep(600);
+                        try
                         {
-                            Directory.Delete(dirToClean, true);
+                            if (Directory.Exists(dirToClean))
+                            {
+                                Directory.Delete(dirToClean, true);
+                            }
+                            break;
                         }
-                        break;
+                        catch { }
                     }
-                    catch { }
-                }
-            });
+                });
+            }
 
             base.OnFormClosed(e);
         }

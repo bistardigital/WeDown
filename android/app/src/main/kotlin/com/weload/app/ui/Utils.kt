@@ -81,7 +81,7 @@ fun extractAllUrls(text: String?): List<String> {
 
 private val socialHosts = listOf(
   "youtube.com/", "youtu.be/", "music.youtube.com/",
-  "soundcloud.com/", "on.soundcloud.com/", "bandcamp.com/", "audiomack.com/", "mixcloud.com/", "open.spotify.com/",
+  "soundcloud.com/", "on.soundcloud.com/", "bandcamp.com/", "audiomack.com/", "mixcloud.com/", "open.spotify.com/", "spotify.link/",
   "facebook.com/", "fb.watch/", "fb.gg/", "fb.com/",
   "instagram.com/", "instagr.am/",
   "threads.net/", "threads.com/",
@@ -90,7 +90,7 @@ private val socialHosts = listOf(
   "tiktok.com/",
   "reddit.com/", "redd.it/",
   "pinterest.com/", "pin.it/",
-  "vimeo.com/", "dailymotion.com/", "twitch.tv/", "bilibili.com/", "rumble.com/", "odysee.com/", "bitchute.com/", "streamable.com/", "vk.com/", "ok.ru/",
+  "vimeo.com/", "dailymotion.com/", "dai.ly/", "twitch.tv/", "bilibili.com/", "rumble.com/", "odysee.com/", "bitchute.com/", "streamable.com/", "vk.com/", "ok.ru/",
 )
 
 fun isAudioCentricUrl(url: String?): Boolean {
@@ -100,7 +100,7 @@ fun isAudioCentricUrl(url: String?): Boolean {
   return "music.youtube.com" in u ||
     "soundcloud.com" in u || "on.soundcloud.com" in u ||
     "bandcamp.com" in u ||
-    "audiomack.com" in u || "mixcloud.com" in u || "open.spotify.com" in u ||
+    "audiomack.com" in u || "mixcloud.com" in u || "open.spotify.com" in u || "spotify.link" in u ||
     clean.endsWith(".mp3") || clean.endsWith(".m4a") || clean.endsWith(".flac") ||
     clean.endsWith(".wav") || clean.endsWith(".opus") || clean.endsWith(".ogg") || clean.endsWith(".aac")
 }

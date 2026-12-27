@@ -157,8 +157,8 @@ class MainViewModel : ViewModel() {
     val url = extractUrl(text) ?: return
     pasteDebounceJob?.cancel()
     tab = 0
-    _home.update { it.copy(url = url, batchUrls = listOf(url), error = null) }
-    analyze(autoStart = autoStart)
+    _home.update { it.copy(url = url, batchUrls = listOf(url), error = null, preferPlaylist = false) }
+    analyze(autoStart = autoStart, preferPlaylist = false)
   }
 
   fun analyze(autoStart: Boolean = false, preferPlaylist: Boolean = _home.value.preferPlaylist) {

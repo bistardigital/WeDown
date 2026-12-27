@@ -285,7 +285,7 @@ object DownloadManager {
       playlist = null,
       options = DownloadOptions(
         type = type,
-        videoHeight = 1080,
+        videoHeight = null,
         audioFormat = AppSettings.audioFormat.value,
         customTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() },
       ),

@@ -60,6 +60,7 @@ fun SettingsScreen() {
   val audioFormat by AppSettings.audioFormat.collectAsStateWithLifecycle()
   val concurrency by AppSettings.concurrency.collectAsStateWithLifecycle()
   val autoDownload by AppSettings.autoDownload.collectAsStateWithLifecycle()
+  val keepBrowserCookies by AppSettings.keepBrowserCookies.collectAsStateWithLifecycle()
   val sponsorHeadline by AppSettings.sponsorHeadline.collectAsStateWithLifecycle()
   val sponsorUrl by AppSettings.sponsorUrl.collectAsStateWithLifecycle()
 
@@ -198,6 +199,20 @@ fun SettingsScreen() {
           Text("YouTube, YT Music, Spotify, FB, IG, Threads, LinkedIn, X, TikTok & Any Site", style = MaterialTheme.typography.labelSmall)
         }
         Switch(checked = autoDownload, onCheckedChange = AppSettings::setAutoDownload)
+      }
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+          Text(
+            if (lang == "bn") "বিল্ট-ইন ব্রাউজারের লগইন কুকি রাখুন" else "Keep Built-in Browser Login Cookies",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          Text(
+            if (lang == "bn") "বন্ধ = প্রতিবার নতুন ফ্রেশ সেশন; চালু = FB / IG / YT Music লগইন সেভ থাকবে"
+            else "Off = fresh clean session on every launch; On = stay logged in for FB / IG / YT Music",
+            style = MaterialTheme.typography.labelSmall,
+          )
+        }
+        Switch(checked = keepBrowserCookies, onCheckedChange = AppSettings::setKeepBrowserCookies)
       }
       Button(
         onClick = {

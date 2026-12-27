@@ -35,6 +35,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -530,9 +531,194 @@ class QaReliabilityTest {
     assertFalse(AppUpdater.isNewerVersion("v1.6.4", "1.6.4"))
     assertFalse(AppUpdater.isNewerVersion("v1.5.0", "1.6.4"))
     val parsedRel = AppUpdater.parseReleaseJson(
-      """{"tag_name":"v1.6.4","name":"WeLoad v1.6.4","body":"Notes","html_url":"https://github.com/bistardigital/WeDown/releases/tag/v1.6.4","assets":[{"name":"WeLoad-v1.6.4.apk","size":15000000,"browser_download_url":"https://github.com/bistardigital/WeDown/releases/download/v1.6.4/WeLoad-v1.6.4.apk"}]}"""
+      """{"tag_name":"v1.6.4","name":"WeLoad v1.6.4","body":"Notes","html_url":"https://github.com/bistardigital/WeDown/releases/tag/v1.6.4","assets":[{"name":"WeLoad-v1.6.4.apk","size":15000000,"browser_download_url":"https://github.com/bistardigital/WeDown/releases/download/v1.6.4/WeLoad-v1.6.4.apk","digest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]}"""
     )
     assertEquals("1.6.4", parsedRel.version)
     assertEquals("https://github.com/bistardigital/WeDown/releases/download/v1.6.4/WeLoad-v1.6.4.apk", parsedRel.apkDownloadUrl)
+    assertEquals("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", parsedRel.apkSha256)
+
+    // Short-link host recognition
+    assertTrue(isSupportedSocialUrl("https://spotify.link/abc123XYZ"))
+    assertTrue(isAudioCentricUrl("https://spotify.link/abc123XYZ"))
+    assertTrue(isSupportedSocialUrl("https://dai.ly/x84sh87"))
+  }
+
+  @Test
+  fun testYtMusicWebRemixParserArtistAlbumAndContinuation() {
+    val artistAndPlaylistJson = """
+      {
+        "header": {
+          "musicImmersiveHeaderRenderer": {
+            "title": {"runs": [{"text": "The Weeknd"}]},
+            "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://lh3.googleusercontent.com/art=w544-h544-l90-rj", "width": 544, "height": 544}]}}}
+          }
+        },
+        "contents": {
+          "musicResponsiveHeaderRenderer": {
+            "title": {"runs": [{"text": "After Hours"}]},
+            "straplineTextOne": {"runs": [{"text": "The Weeknd"}]}
+          },
+          "items": [
+            {
+              "musicResponsiveListItemRenderer": {
+                "playlistItemData": {"videoId": "4NRXx6U8ABQ"},
+                "flexColumns": [
+                  {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Blinding Lights"}]}}},
+                  {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "The Weeknd • 3:20"}]}}}
+                ]
+              }
+            }
+          ],
+          "continuations": [
+            {"nextContinuationData": {"continuation": "TOK_NEXT_123"}}
+          ]
+        }
+      }
+    """.trimIndent()
+    val parsed = NewPipeEngine.parseWebRemixMusicJson(artistAndPlaylistJson, ytMusic = true)
+    assertEquals("The Weeknd", parsed.artistTitle)
+    assertEquals("After Hours", parsed.playlistTitle)
+    assertEquals("The Weeknd", parsed.playlistAuthor)
+    assertEquals("TOK_NEXT_123", parsed.continuationToken)
+    assertEquals(1, parsed.entries.size)
+    assertEquals("https://music.youtube.com/watch?v=4NRXx6U8ABQ", parsed.entries[0].url)
+    assertEquals(200L, parsed.entries[0].durationSec)
+
+    val modernContJson = """
+      {
+        "continuationItemRenderer": {
+          "continuationEndpoint": {
+            "continuationCommand": {"token": "MODERN_CONT_456"}
+          }
+        }
+      }
+    """.trimIndent()
+    val parsedCont = NewPipeEngine.parseWebRemixMusicJson(modernContJson, ytMusic = true)
+    assertEquals("MODERN_CONT_456", parsedCont.continuationToken)
+  }
+
+  @Test
+  fun testFacebookProgressiveAndDashMpdParsing() {
+    val progHtml = """
+      <html>
+        <head><meta property="og:title" content="FB Clip" /></head>
+        <script>
+          {"progressive_url":"https:\/\/video.fbcdn.net\/sd_clip.mp4","metadata":{"quality":"SD"}}
+          {"progressive_url":"https:\/\/video.fbcdn.net\/hd_clip.mp4","metadata":{"quality":"HD"}}
+        </script>
+      </html>
+    """.trimIndent()
+    val fbProg = SocialMediaEngine.parseFacebookHtml("https://www.facebook.com/watch/?v=123", progHtml)
+    assertNotNull(fbProg)
+    assertEquals("https://video.fbcdn.net/hd_clip.mp4", fbProg!!.hdVideoUrl)
+    assertEquals("https://video.fbcdn.net/sd_clip.mp4", fbProg.sdVideoUrl)
+
+    val dashMpd = """
+      \u003c?xml version=\"1.0\"?\u003e\u003cMPD\u003e
+      \u003cAdaptationSet contentType=\"video\" mimeType=\"video\/mp4\"\u003e
+        \u003cRepresentation width=\"1920\" height=\"1080\" bandwidth=\"4000000\" codecs=\"av01.0.08M.08\"\u003e
+          \u003cBaseURL\u003ehttps:\/\/video.fbcdn.net\/av1_1080.mp4\u003c\/BaseURL\u003e
+        \u003c\/Representation\u003e
+        \u003cRepresentation width=\"720\" height=\"1280\" bandwidth=\"1800000\" codecs=\"avc1.4d401f\"\u003e
+          \u003cBaseURL\u003ehttps:\/\/video.fbcdn.net\/h264_720.mp4?a=1\u0026amp;b=2\u003c\/BaseURL\u003e
+        \u003c\/Representation\u003e
+      \u003c\/AdaptationSet\u003e
+      \u003cAdaptationSet contentType=\"audio\" mimeType=\"audio\/mp4\"\u003e
+        \u003cRepresentation bandwidth=\"128000\" codecs=\"mp4a.40.2\"\u003e
+          \u003cBaseURL\u003ehttps:\/\/video.fbcdn.net\/audio_128.m4a\u003c\/BaseURL\u003e
+        \u003c\/Representation\u003e
+      \u003c\/AdaptationSet\u003e
+      \u003c\/MPD\u003e
+    """.trimIndent()
+    val dash = SocialMediaEngine.parseDashManifestMpd(dashMpd)
+    assertNull(dash.videoByHeight[1080]) // av01 excluded for MediaMuxer compatibility
+    assertEquals("https://video.fbcdn.net/h264_720.mp4?a=1&b=2", dash.videoByHeight[720])
+    assertEquals("https://video.fbcdn.net/audio_128.m4a", dash.bestAudioUrl)
+
+    val dashHtml = """<html><head><title>FB Reel</title></head><script>{"dash_manifest":"$dashMpd"}</script></html>"""
+    val fbDash = SocialMediaEngine.parseFacebookHtml("https://www.facebook.com/reel/999", dashHtml)
+    assertNotNull(fbDash)
+    assertEquals("https://video.fbcdn.net/audio_128.m4a", fbDash!!.pairedAudioByVideoUrl["https://video.fbcdn.net/h264_720.mp4?a=1&b=2"])
+  }
+
+  @Test
+  fun testFxTwitterSpotifyEmbedRedditAndCookieDomainKey() {
+    val fxJson = """
+      {
+        "tweet": {
+          "text": "Sample X Video\nSecond line",
+          "author": {"name": "WeLoad Tester", "screen_name": "weload"},
+          "media": {
+            "videos": [{
+              "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/clip.mp4",
+              "thumbnail_url": "https://pbs.twimg.com/thumb.jpg",
+              "duration": 18.5,
+              "variants": [
+                {"content_type": "video/mp4", "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/480x852/sd.mp4"},
+                {"content_type": "video/mp4", "url": "https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/hd.mp4"}
+              ]
+            }]
+          }
+        }
+      }
+    """.trimIndent()
+    val xRes = SocialMediaEngine.parseFxTwitterJson("https://x.com/weload/status/123456", "123456", fxJson)
+    assertNotNull(xRes)
+    assertEquals("Sample X Video", xRes!!.title)
+    assertEquals("https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/hd.mp4", xRes.hdVideoUrl)
+
+    val spTrackEmbed = """
+      <html><script id="__NEXT_DATA__" type="application/json">
+      {"props":{"pageProps":{"state":{"data":{"entity":{
+        "name":"Starboy",
+        "artists":[{"name":"The Weeknd"}],
+        "duration":230000,
+        "visualIdentity":{"image":[{"url":"https://i.scdn.co/image/cover640","maxWidth":640,"maxHeight":640}]}
+      }}}}}}
+      </script></html>
+    """.trimIndent()
+    val spTrack = SocialMediaEngine.parseSpotifyEmbedTrackHtml(
+      pageUrl = "https://open.spotify.com/track/7MXVkk9YMctZqd1Srtv4MB",
+      embedHtml = spTrackEmbed,
+      resolveYouTubeId = { q ->
+        assertEquals("The Weeknd - Starboy audio", q)
+        "34Na4j8AVgA"
+      },
+    )
+    assertNotNull(spTrack)
+    assertEquals("The Weeknd - Starboy", spTrack!!.title)
+    assertEquals("https://www.youtube.com/watch?v=34Na4j8AVgA", spTrack.audioUrl)
+    assertEquals(230L, spTrack.durationSec)
+
+    val spListEmbed = """
+      <html><script id="__NEXT_DATA__" type="application/json">
+      {"props":{"pageProps":{"state":{"data":{"entity":{
+        "name":"My Favorites",
+        "subtitle":"Spotify",
+        "trackList":[
+          {"uri":"spotify:track:AAA111","title":"Song One","subtitle":"Artist A","duration":180000},
+          {"uri":"spotify:track:BBB222","title":"Song Two","subtitle":"Artist B","duration":210000}
+        ]
+      }}}}}}
+      </script></html>
+    """.trimIndent()
+    val spList = SocialMediaEngine.parseSpotifyEmbedCollectionHtml("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M", spListEmbed)
+    assertNotNull(spList)
+    assertEquals(2, spList!!.entries.size)
+    assertEquals("https://open.spotify.com/track/AAA111", spList.entries[0].url)
+
+    val redditHtml = """
+      <html>
+        <head><meta property="og:title" content="Funny Cat" /></head>
+        <body><shreddit-player src="https://v.redd.it/xyz123/DASH_720.mp4"></shreddit-player></body>
+      </html>
+    """.trimIndent()
+    val rdRes = SocialMediaEngine.parseRedditHtml("https://www.reddit.com/r/cats/comments/abc/funny/", redditHtml)
+    assertNotNull(rdRes)
+    assertEquals("https://v.redd.it/xyz123/DASH_720.mp4", rdRes!!.hdVideoUrl)
+
+    assertEquals("bbc.co.uk", SocialMediaEngine.cookieDomainKey("www.bbc.co.uk"))
+    assertEquals("prothomalo.com.bd", SocialMediaEngine.cookieDomainKey("en.prothomalo.com.bd"))
+    assertEquals("facebook.com", SocialMediaEngine.cookieDomainKey("m.facebook.com"))
   }
 }

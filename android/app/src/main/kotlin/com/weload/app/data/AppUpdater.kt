@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -29,6 +30,7 @@ data class GitHubReleaseInfo(
   val htmlUrl: String,
   val apkDownloadUrl: String?,
   val apkSizeBytes: Long,
+  val apkSha256: String? = null,
 )
 
 object AppUpdater {
@@ -80,13 +82,19 @@ object AppUpdater {
 
     var apkUrl: String? = null
     var apkSize = 0L
+    var apkSha256: String? = null
     val assets = (obj["assets"] as? JsonArray) ?: JsonArray(emptyList())
     for (elem in assets) {
       val asset = elem as? JsonObject ?: continue
       val name = asset.str("name").lowercase()
       if (name.endsWith(".apk")) {
-        apkUrl = asset.str("browser_download_url").takeIf { it.startsWith("http") }
+        apkUrl = asset.str("browser_download_url").takeIf { it.startsWith("https://") }
         apkSize = (asset["size"] as? JsonPrimitive)?.longOrNull ?: 0L
+        val rawDigest = asset.str("digest").trim()
+        apkSha256 = rawDigest.removePrefix("sha256:").removePrefix("SHA256:")
+          .trim()
+          .lowercase()
+          .takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
         break
       }
     }
@@ -99,6 +107,7 @@ object AppUpdater {
       htmlUrl = htmlUrl,
       apkDownloadUrl = apkUrl,
       apkSizeBytes = apkSize,
+      apkSha256 = apkSha256,
     )
   }
 
@@ -136,6 +145,7 @@ object AppUpdater {
         .url(url)
         .header("User-Agent", "WeLoad-Android-Updater")
         .build()
+      val digest = MessageDigest.getInstance("SHA-256")
       client.newCall(req).execute().use { resp ->
         if (!resp.isSuccessful) {
           throw IllegalStateException("Download failed (HTTP ${resp.code})")
@@ -150,12 +160,21 @@ object AppUpdater {
               val read = ins.read(buf)
               if (read == -1) break
               fos.write(buf, 0, read)
+              digest.update(buf, 0, read)
               downloaded += read
               if (total > 0L) {
                 onProgress((downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f))
               }
             }
           }
+        }
+      }
+      val expectedSha256 = release.apkSha256
+      if (!expectedSha256.isNullOrBlank()) {
+        val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+        if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+          runCatching { targetApk.delete() }
+          throw SecurityException("APK integrity check failed (SHA-256 mismatch)")
         }
       }
       onProgress(1f)

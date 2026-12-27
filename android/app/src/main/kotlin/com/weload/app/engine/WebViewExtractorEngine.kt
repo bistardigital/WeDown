@@ -99,8 +99,7 @@ object WebViewExtractorEngine {
       val cm = CookieManager.getInstance() ?: return
       cm.setAcceptCookie(true)
       val host = java.net.URI(targetUrl).host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return
-      val parts = host.split('.')
-      val rootDomain = if (parts.size >= 2) parts.takeLast(2).joinToString(".") else host
+      val rootDomain = SocialMediaEngine.cookieDomainKey(host)
       val platformVal = if (mobileMode) "mobile" else "pc"
       val cookies = listOf(
         "age_verified=1; path=/; domain=.$rootDomain",
@@ -718,7 +717,7 @@ object WebViewExtractorEngine {
   ): ExtractedWebVideo? {
     return try {
       val cookies = safeGetWebViewCookies(pageUrl).ifBlank {
-        "age_verified=1; accessAgeDisclaimerPH=1; platform=mobile"
+        "age_verified=1; accessAgeDisclaimerPH=1; age_pass=1; platform=mobile"
       }
       val html = httpGetString(pageUrl, pageUrl, cookies, DEFAULT_MOBILE_UA) ?: return null
 
@@ -972,8 +971,8 @@ object WebViewExtractorEngine {
         setRequestProperty("Accept", "*/*")
       }
       val code = conn.responseCode
-      val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-      if (stream == null) return null
+      if (code !in 200..299) return null
+      val stream = conn.inputStream ?: return null
       BufferedReader(InputStreamReader(stream)).use { it.readText() }
     } catch (_: Throwable) {
       null

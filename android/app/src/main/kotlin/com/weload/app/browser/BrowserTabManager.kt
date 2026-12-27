@@ -23,6 +23,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import com.weload.app.data.AppSettings
 import com.weload.app.engine.ExtractedWebVideo
 import com.weload.app.engine.VideoStreamVariant
 import com.weload.app.engine.WebViewExtractorEngine
@@ -100,6 +101,7 @@ class BrowserTabSession(
   val isDesktopMode: MutableState<Boolean> = mutableStateOf(false)
   val liveDetectedVideo: MutableState<ExtractedWebVideo?> = mutableStateOf(null)
   val sniffedStreamUrls: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet<String>())
+  @Volatile var lastMidLoadInjectUrl: String = ""
 }
 
 /**
@@ -152,11 +154,14 @@ class BrowserTabManager(private val activityContext: Context) {
 
   init {
     restoreBookmarksFromPrefs()
-    // Start fresh on every app launch: clear WebView cache/storage and open a clean home tab
-    runCatching {
-      android.webkit.WebStorage.getInstance().deleteAllData()
-      CookieManager.getInstance().removeAllCookies(null)
-      CookieManager.getInstance().flush()
+    restoreHistoryFromPrefs()
+    // Start fresh on every app launch unless user explicitly opted to keep login cookies
+    if (!AppSettings.keepBrowserCookies.value) {
+      runCatching {
+        android.webkit.WebStorage.getInstance().deleteAllData()
+        CookieManager.getInstance().removeAllCookies(null)
+        CookieManager.getInstance().flush()
+      }
     }
     prefs.edit().remove("tabs_json").remove("active_tab_id").apply()
     createNewTab(
@@ -370,6 +375,7 @@ class BrowserTabManager(private val activityContext: Context) {
       }
       tab.liveDetectedVideo.value = null
       tab.sniffedStreamUrls.clear()
+      tab.lastMidLoadInjectUrl = ""
       tab.progress.intValue = 10
       if (hardReload) {
         tab.webView.clearCache(true)
@@ -430,6 +436,7 @@ class BrowserTabManager(private val activityContext: Context) {
 
   fun destroyAll() {
     runCatching { streamExpandExecutor.shutdownNow() }
+    val keepCookies = AppSettings.keepBrowserCookies.value
     tabs.forEach { t ->
       runCatching {
         t.webView.clearCache(true)
@@ -439,8 +446,12 @@ class BrowserTabManager(private val activityContext: Context) {
         t.webView.destroy()
       }
     }
-    runCatching {
-      android.webkit.WebStorage.getInstance().deleteAllData()
+    if (!keepCookies) {
+      runCatching {
+        android.webkit.WebStorage.getInstance().deleteAllData()
+      }
+    } else {
+      runCatching { CookieManager.getInstance().flush() }
     }
     tabs.clear()
   }
@@ -524,48 +535,6 @@ class BrowserTabManager(private val activityContext: Context) {
     }
   }
 
-  private fun restoreTabsFromPrefs() {
-    try {
-      val raw = prefs.getString("tabs_json", "") ?: ""
-      val savedActive = prefs.getString("active_tab_id", "") ?: ""
-      if (raw.isBlank()) return
-      val arr = JSONArray(raw)
-      for (i in 0 until arr.length()) {
-        val obj = arr.optJSONObject(i) ?: continue
-        val url = obj.optString("url", DEFAULT_HOME_URL)
-        val title = obj.optString("title", "DuckDuckGo")
-        val id = obj.optString("id", UUID.randomUUID().toString())
-
-        val webView = WebView(activityContext)
-        val session = BrowserTabSession(
-          id = id,
-          initialUrl = url,
-          initialTitle = title,
-          webView = webView,
-        )
-        configureWebView(session)
-        webViewContainer.addView(
-          webView,
-          FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-          ),
-        )
-        tabs.add(session)
-        webView.loadUrl(url)
-      }
-      if (tabs.isNotEmpty()) {
-        activeTabId.value = if (tabs.any { it.id == savedActive }) {
-          savedActive
-        } else {
-          tabs.first().id
-        }
-        updateWebViewVisibility()
-      }
-    } catch (_: Throwable) {
-    }
-  }
-
   @SuppressLint("SetJavaScriptEnabled")
   private fun configureWebView(session: BrowserTabSession) {
     val wv = session.webView
@@ -607,19 +576,21 @@ class BrowserTabManager(private val activityContext: Context) {
       if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
         hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
       ) {
-        val msg = Handler(Looper.getMainLooper()).obtainMessage()
-        webView.requestFocusNodeHref(msg)
-        val anchorHref = msg.data?.getString("url")
-        val resolvedLink = if (!anchorHref.isNullOrBlank() && anchorHref.startsWith("http")) {
-          anchorHref
-        } else {
-          val extra = hit.extra ?: ""
-          if (extra.startsWith("http") && !isDirectImageAssetUrl(extra)) extra else ""
+        val fallbackExtra = hit.extra?.trim().orEmpty()
+        val handler = Handler(Looper.getMainLooper()) { msg ->
+          val anchorHref = msg.data?.getString("url")?.trim().orEmpty()
+          val resolvedLink = when {
+            anchorHref.startsWith("http") -> anchorHref
+            fallbackExtra.startsWith("http") && !isDirectImageAssetUrl(fallbackExtra) -> fallbackExtra
+            else -> ""
+          }
+          if (resolvedLink.isNotBlank()) {
+            longPressedLinkUrl.value = resolvedLink
+          }
+          true
         }
-        if (resolvedLink.isNotBlank()) {
-          longPressedLinkUrl.value = resolvedLink
-          return@setOnLongClickListener true
-        }
+        webView.requestFocusNodeHref(handler.obtainMessage())
+        return@setOnLongClickListener true
       }
       false
     }
@@ -699,7 +670,11 @@ class BrowserTabManager(private val activityContext: Context) {
         session.canGoBack.value = view?.canGoBack() == true
         session.canGoForward.value = view?.canGoForward() == true
         if (newProgress >= 45) {
-          injectBrowserEnhancements(view)
+          val currentUrl = view?.url ?: session.url.value
+          if (currentUrl.isNotBlank() && session.lastMidLoadInjectUrl != currentUrl) {
+            session.lastMidLoadInjectUrl = currentUrl
+            injectBrowserEnhancements(view)
+          }
         }
       }
 
@@ -740,32 +715,29 @@ class BrowserTabManager(private val activityContext: Context) {
           return false
         }
 
-        val hrefMsg = Handler(Looper.getMainLooper()).obtainMessage()
-        view.requestFocusNodeHref(hrefMsg)
-        val anchorUrl = hrefMsg.data?.getString("url")?.trim() ?: ""
-        val fallbackExtra = view.hitTestResult.extra?.trim() ?: ""
-
-        val candidateUrl = when {
-          anchorUrl.startsWith("http") -> anchorUrl
-          fallbackExtra.startsWith("http") && !isDirectImageAssetUrl(fallbackExtra) -> fallbackExtra
-          else -> ""
-        }
-
-        if (candidateUrl.isBlank()) {
-          if (popupBlockEnabled.value) {
-            incrementBlockedAdCounter()
+        val fallbackExtra = view.hitTestResult.extra?.trim().orEmpty()
+        val currentPageUrl = session.url.value
+        val handler = Handler(Looper.getMainLooper()) { msg ->
+          val anchorUrl = msg.data?.getString("url")?.trim().orEmpty()
+          val candidateUrl = when {
+            anchorUrl.startsWith("http") -> anchorUrl
+            fallbackExtra.startsWith("http") && !isDirectImageAssetUrl(fallbackExtra) -> fallbackExtra
+            else -> ""
           }
-          return false
+          if (candidateUrl.isBlank()) {
+            if (popupBlockEnabled.value) {
+              incrementBlockedAdCounter()
+            }
+          } else if ((adBlockEnabled.value || popupBlockEnabled.value) &&
+            isBlockedAdOrRedirect(candidateUrl, currentPageUrl)
+          ) {
+            incrementBlockedAdCounter()
+          } else {
+            session.webView.loadUrl(candidateUrl)
+          }
+          true
         }
-
-        if ((adBlockEnabled.value || popupBlockEnabled.value) &&
-          isBlockedAdOrRedirect(candidateUrl, session.url.value)
-        ) {
-          incrementBlockedAdCounter()
-          return false
-        }
-
-        session.webView.loadUrl(candidateUrl)
+        view.requestFocusNodeHref(handler.obtainMessage())
         return false
       }
     }
@@ -843,6 +815,7 @@ class BrowserTabManager(private val activityContext: Context) {
             session.liveDetectedVideo.value = null
             session.sniffedStreamUrls.clear()
           }
+          session.lastMidLoadInjectUrl = ""
           session.url.value = url
           session.canGoBack.value = view?.canGoBack() == true
           session.canGoForward.value = view?.canGoForward() == true
@@ -856,6 +829,7 @@ class BrowserTabManager(private val activityContext: Context) {
           if (url != session.url.value) {
             session.liveDetectedVideo.value = null
             session.sniffedStreamUrls.clear()
+            session.lastMidLoadInjectUrl = ""
           }
           session.url.value = url
           session.canGoBack.value = view?.canGoBack() == true
@@ -887,10 +861,13 @@ class BrowserTabManager(private val activityContext: Context) {
   private fun updateSniffedFallbackIfNeeded(session: BrowserTabSession) {
     val currentDetected = session.liveDetectedVideo.value
     if (currentDetected != null && currentDetected.variants.isNotEmpty()) return
-    if (session.sniffedStreamUrls.isEmpty()) return
+    val sniffedSnapshot = synchronized(session.sniffedStreamUrls) {
+      session.sniffedStreamUrls.toList()
+    }
+    if (sniffedSnapshot.isEmpty()) return
 
     val formats = LinkedHashMap<String, VideoStreamVariant>()
-    for (u in session.sniffedStreamUrls.toList()) {
+    for (u in sniffedSnapshot) {
       val isHls = u.contains(".m3u8")
       val fmtType = if (isHls) "HLS" else "MP4"
       val h = WebViewExtractorEngine.inferHeightFromUrl(u)
@@ -1454,7 +1431,8 @@ class BrowserTabManager(private val activityContext: Context) {
           }
         }
 
-        for (u in sniffedUrls) {
+        val sniffedSnapshot = synchronized(sniffedUrls) { sniffedUrls.toList() }
+        for (u in sniffedSnapshot) {
           val isHls = u.contains(".m3u8")
           val fmtType = if (isHls) "HLS" else "MP4"
           val h = WebViewExtractorEngine.inferHeightFromUrl(u)

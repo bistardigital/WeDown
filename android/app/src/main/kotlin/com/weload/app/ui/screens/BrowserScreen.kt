@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayCircleFilled
@@ -94,6 +95,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -116,6 +118,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.weload.app.browser.BrowserTabManager
+import com.weload.app.data.AppSettings
 import com.weload.app.engine.ExtractedWebVideo
 import com.weload.app.engine.MediaEngine
 import com.weload.app.engine.VideoStreamVariant
@@ -232,6 +235,7 @@ fun BrowserScreen(
   val pageProgress = activeTab?.progress?.intValue ?: 100
   val isDesktopMode = activeTab?.isDesktopMode?.value ?: false
   val isIncognito = browserTabManager.isIncognito.value
+  val keepBrowserCookies by AppSettings.keepBrowserCookies.collectAsState()
   val liveDetectedVideo = activeTab?.liveDetectedVideo?.value
   val isCurrentBookmarked = browserTabManager.isBookmarked(currentUrl)
   val adBlockEnabled = browserTabManager.adBlockEnabled.value
@@ -297,7 +301,7 @@ fun BrowserScreen(
     coroutineScope.launch {
       val lowerClean = clean.lowercase()
       val isYouTubeOrMusic = "youtube.com" in lowerClean || "youtu.be" in lowerClean ||
-        "open.spotify.com" in lowerClean || "soundcloud.com" in lowerClean || "bandcamp.com" in lowerClean
+        "open.spotify.com" in lowerClean || "spotify.link" in lowerClean || "soundcloud.com" in lowerClean || "bandcamp.com" in lowerClean
 
       suspend fun fallbackViaUnifiedMediaEngine(): Result<ExtractedWebVideo> = runCatching {
         fetcherStatusText = "Extracting streams via WeLoad Unified Engine..."
@@ -793,6 +797,29 @@ fun BrowserScreen(
                     Toast.makeText(
                       context,
                       if (browserTabManager.isIncognito.value) "Incognito ON (History paused)" else "Incognito OFF",
+                      Toast.LENGTH_SHORT,
+                    ).show()
+                  },
+                )
+                DropdownMenuItem(
+                  text = {
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                      modifier = Modifier.fillMaxWidth(),
+                    ) {
+                      Text("Keep Login Cookies")
+                      Checkbox(checked = keepBrowserCookies, onCheckedChange = null)
+                    }
+                  },
+                  leadingIcon = { Icon(Icons.Default.Lock, null, tint = if (keepBrowserCookies) primary else MaterialTheme.colorScheme.onSurface) },
+                  onClick = {
+                    showOverflowMenu = false
+                    val nextKeep = !keepBrowserCookies
+                    AppSettings.setKeepBrowserCookies(nextKeep)
+                    Toast.makeText(
+                      context,
+                      if (nextKeep) "Login cookies kept across launches (FB / IG / YT Music)" else "Fresh cookies on next launch",
                       Toast.LENGTH_SHORT,
                     ).show()
                   },

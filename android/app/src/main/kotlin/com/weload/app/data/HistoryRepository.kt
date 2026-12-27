@@ -56,8 +56,15 @@ object HistoryRepository {
     appContext = context.applicationContext
     file = File(context.filesDir, "weload_history.json")
     scope.launch {
-      val loaded = runCatching { json.decodeFromString<List<HistoryItem>>(file.readText()) }.getOrDefault(emptyList())
-      _items.value = loaded.sortedByDescending { it.timestamp }
+      val loaded = runCatching {
+        if (file.exists()) json.decodeFromString<List<HistoryItem>>(file.readText()) else emptyList()
+      }.getOrDefault(emptyList())
+      if (loaded.isNotEmpty()) {
+        _items.update { current ->
+          val currentIds = current.map { it.id }.toSet()
+          (current + loaded.filterNot { it.id in currentIds }).sortedByDescending { it.timestamp }
+        }
+      }
     }
   }
 

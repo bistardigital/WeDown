@@ -74,6 +74,7 @@ object SocialMediaEngine {
     val audioUrl: String?,
     val qualityMap: Map<Int, String> = emptyMap(),
     val streamVariants: List<VideoStreamVariant> = emptyList(),
+    val pairedAudioByVideoUrl: Map<String, String> = emptyMap(),
     val cookies: String = "",
     val userAgent: String = DESKTOP_UA,
     val timestampMs: Long = System.currentTimeMillis(),
@@ -83,9 +84,25 @@ object SocialMediaEngine {
 
   private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
 
-  private fun cookieDomainKey(host: String): String {
+  private val MULTI_LABEL_PUBLIC_SUFFIXES = setOf(
+    "co.uk", "org.uk", "ac.uk", "gov.uk",
+    "com.au", "net.au", "org.au", "edu.au",
+    "com.bd", "org.bd", "gov.bd", "edu.bd", "net.bd",
+    "com.br", "co.in", "net.in", "org.in",
+    "co.jp", "co.nz", "co.za", "com.pk", "com.sg",
+    "com.tr", "com.mx", "com.ph", "com.vn", "com.my",
+    "com.tw", "com.hk", "co.id", "co.kr", "co.il",
+  )
+
+  internal fun cookieDomainKey(host: String): String {
     val h = host.lowercase().removePrefix("www.").removePrefix("m.").removePrefix("mobile.")
-    val parts = h.split('.')
+    val parts = h.split('.').filter { it.isNotEmpty() }
+    if (parts.size >= 3) {
+      val lastTwo = "${parts[parts.size - 2]}.${parts[parts.size - 1]}"
+      if (lastTwo in MULTI_LABEL_PUBLIC_SUFFIXES) {
+        return parts.takeLast(3).joinToString(".")
+      }
+    }
     return if (parts.size >= 2) parts.takeLast(2).joinToString(".") else h
   }
 
@@ -123,9 +140,9 @@ object SocialMediaEngine {
     .build()
 
   private const val DESKTOP_UA =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
   private const val MOBILE_UA =
-    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
   fun init(context: Context) {
     appContext = context.applicationContext
@@ -160,7 +177,7 @@ object SocialMediaEngine {
     return "music.youtube.com" in u ||
       "soundcloud.com" in u || "on.soundcloud.com" in u ||
       "bandcamp.com" in u ||
-      "audiomack.com" in u || "mixcloud.com" in u || "open.spotify.com" in u ||
+      "audiomack.com" in u || "mixcloud.com" in u || "open.spotify.com" in u || "spotify.link" in u ||
       clean.endsWith(".mp3") || clean.endsWith(".m4a") || clean.endsWith(".flac") ||
       clean.endsWith(".wav") || clean.endsWith(".opus") || clean.endsWith(".ogg") || clean.endsWith(".aac")
   }
@@ -169,7 +186,7 @@ object SocialMediaEngine {
     val cleanUrl = rawUrl.trim()
     val u = cleanUrl.lowercase()
 
-    // Check multi-track playlists/albums on Bandcamp (/album/) or SoundCloud (/sets/)
+    // Check multi-track playlists/albums on Bandcamp (/album/), SoundCloud (/sets/), or Spotify (/playlist/ & /album/)
     if ("bandcamp.com" in u && "/album/" in u) {
       val albumInfo = runCatching {
         val html = fetchHtmlWithHeaders(cleanUrl, userAgent = DESKTOP_UA, extraHeaders = emptyMap())
@@ -183,6 +200,16 @@ object SocialMediaEngine {
       val setInfo = runCatching { extractSoundCloudSetPlaylist(cleanUrl) }.getOrNull()
       if (setInfo != null && setInfo.entries.isNotEmpty()) {
         return setInfo
+      }
+    }
+    if ("open.spotify.com" in u || "spotify.link" in u) {
+      val spResolved = if ("spotify.link" in u) resolveFinalUrl(cleanUrl) else cleanUrl
+      val spLower = spResolved.lowercase()
+      if ("/playlist/" in spLower || "/album/" in spLower) {
+        val spListInfo = runCatching { extractSpotifyCollectionPlaylist(spResolved) }.getOrNull()
+        if (spListInfo != null && spListInfo.entries.isNotEmpty()) {
+          return spListInfo
+        }
       }
     }
 
@@ -291,13 +318,12 @@ object SocialMediaEngine {
       extractWithCache(rawUrl, forceRefresh = false)
     }
 
-    val ext = if (options.type == MediaType.AUDIO) options.audioFormat.ext else "mp4"
+    var ext = if (options.type == MediaType.AUDIO) options.audioFormat.ext else "mp4"
     val desiredTitle = options.customTitle?.trim()?.takeIf { it.isNotEmpty() }
       ?: extracted?.title
       ?: WebViewExtractorEngine.inferSiteName(rawUrl) + "_" + WebViewExtractorEngine.parseViewKey(rawUrl)
     val safeTitle = sanitizeFileName(desiredTitle).take(90)
-    val fileName = "$safeTitle.$ext"
-    val mimeType = if (options.type == MediaType.AUDIO) {
+    var mimeType = if (options.type == MediaType.AUDIO) {
       when (options.audioFormat) {
         AudioFormat.MP3 -> "audio/mpeg"
         AudioFormat.M4A -> "audio/mp4"
@@ -361,6 +387,7 @@ object SocialMediaEngine {
     }
     val needsAudioDemux = options.type == MediaType.AUDIO && extracted?.audioUrl.isNullOrBlank()
     val rawDownloadTarget = if (needsAudioDemux) File(workDir, "dl_muxed_$processId.mp4") else tempFile
+    val pairedDashAudioUrl = if (options.type == MediaType.VIDEO) extracted?.pairedAudioByVideoUrl?.get(streamUrl) else null
 
     val isInitialHls = options.streamFormatType.equals("HLS", ignoreCase = true) || ".m3u8" in streamUrl.lowercase()
     try {
@@ -371,6 +398,18 @@ object SocialMediaEngine {
           refererUrl = refererPageUrl,
           dest = rawDownloadTarget,
           segIndexFile = segIndexFile,
+          onProgress = onProgress,
+          requestCookies = effectiveCookies,
+          requestUserAgent = effectiveUa,
+        )
+      } else if (!pairedDashAudioUrl.isNullOrBlank()) {
+        downloadAndMuxDash(
+          processId = processId,
+          videoUrl = streamUrl,
+          audioUrl = pairedDashAudioUrl,
+          refererUrl = refererPageUrl,
+          dest = rawDownloadTarget,
+          workDir = workDir,
           onProgress = onProgress,
           requestCookies = effectiveCookies,
           requestUserAgent = effectiveUa,
@@ -395,6 +434,7 @@ object SocialMediaEngine {
       refererPageUrl = refreshed.url
       effectiveCookies = refreshed.cookies.ifBlank { WebViewExtractorEngine.safeGetWebViewCookies(refererPageUrl) }
       effectiveUa = refreshed.userAgent.ifBlank { DESKTOP_UA }
+      val refreshedDashAudio = if (options.type == MediaType.VIDEO) refreshed.pairedAudioByVideoUrl[streamUrl] else null
       if (".m3u8" in streamUrl.lowercase()) {
         downloadHlsM3u8ToFile(
           processId = processId,
@@ -402,6 +442,18 @@ object SocialMediaEngine {
           refererUrl = refererPageUrl,
           dest = rawDownloadTarget,
           segIndexFile = segIndexFile,
+          onProgress = onProgress,
+          requestCookies = effectiveCookies,
+          requestUserAgent = effectiveUa,
+        )
+      } else if (!refreshedDashAudio.isNullOrBlank()) {
+        downloadAndMuxDash(
+          processId = processId,
+          videoUrl = streamUrl,
+          audioUrl = refreshedDashAudio,
+          refererUrl = refererPageUrl,
+          dest = rawDownloadTarget,
+          workDir = workDir,
           onProgress = onProgress,
           requestCookies = effectiveCookies,
           requestUserAgent = effectiveUa,
@@ -420,7 +472,7 @@ object SocialMediaEngine {
     }
 
     // If an HLS (.m3u8) stream delivered MPEG-TS (.ts) packets instead of fMP4, remux to a genuine ISO MP4 container
-    if (options.type == MediaType.VIDEO && !NewPipeEngine.isMp4Container(rawDownloadTarget)) {
+    if (!NewPipeEngine.isMp4Container(rawDownloadTarget) && (options.type == MediaType.VIDEO || needsAudioDemux)) {
       val remuxed = File(workDir, "dl_remux_$processId.mp4")
       onProgress(98f, 0, "Finalizing MP4 container…")
       if (remuxTransportStreamToMp4(rawDownloadTarget, remuxed)) {
@@ -447,6 +499,9 @@ object SocialMediaEngine {
         tempAdts.copyTo(tempFile, overwrite = true)
       }
       tempAdts.delete()
+    } else if (options.type == MediaType.AUDIO && options.audioFormat == AudioFormat.MP3 && NewPipeEngine.isWebmOrOggContainer(tempFile)) {
+      ext = "opus"
+      mimeType = "audio/ogg"
     }
 
     val savedFiles = mutableListOf<File>()
@@ -456,7 +511,7 @@ object SocialMediaEngine {
       val coverPair = thumbUrl?.let { NewPipeEngine.fetchCoverArtBytes(it, null) }
       val artist = options.artistName ?: extracted?.uploader
       val album = options.albumName
-      if (options.audioFormat == AudioFormat.MP3) {
+      if (options.audioFormat == AudioFormat.MP3 && ext == "mp3") {
         NewPipeEngine.embedId3v2CoverAndMetadata(
           audioFile = tempFile,
           title = desiredTitle,
@@ -478,7 +533,7 @@ object SocialMediaEngine {
       }
     }
 
-    val finalFile = NewPipeEngine.publishToPublicDir(tempFile, outDir, fileName, mimeType)
+    val finalFile = NewPipeEngine.publishToPublicDir(tempFile, outDir, "$safeTitle.$ext", mimeType)
     tempFile.delete()
     segIndexFile.delete()
     onProgress(100f, 0, "Completed")
@@ -520,25 +575,29 @@ object SocialMediaEngine {
     try {
       val httpExtracted = when {
         "facebook.com" in u || "fb.watch" in u || "fb.gg" in u || "fb.com" in u ->
-          runCatching { extractFacebook(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Facebook") }
+          extractFacebook(cleanUrl)
         "instagram.com" in u || "instagr.am" in u ->
           extractInstagram(cleanUrl)
         "threads.net" in u || "threads.com" in u ->
-          runCatching { extractThreads(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Threads") }
+          extractThreads(cleanUrl)
         "linkedin.com" in u || "lnkd.in" in u ->
-          runCatching { extractLinkedIn(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "LinkedIn") }
+          extractLinkedIn(cleanUrl)
         "x.com" in u || "twitter.com" in u || "t.co/" in u ->
-          runCatching { extractTwitterX(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "X (Twitter)") }
+          extractTwitterX(cleanUrl)
         "tiktok.com" in u -> extractTikTok(cleanUrl)
         "reddit.com" in u || "redd.it" in u -> extractReddit(cleanUrl)
         "pinterest.com" in u || "pin.it" in u ->
-          runCatching { extractPinterest(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Pinterest") }
+          extractPinterest(cleanUrl)
+        "vimeo.com" in u ->
+          runCatching { extractVimeo(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Vimeo") }
+        "dailymotion.com" in u || "dai.ly/" in u ->
+          runCatching { extractDailymotion(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Dailymotion") }
         "soundcloud.com" in u || "on.soundcloud.com" in u ->
           runCatching { extractSoundCloud(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "SoundCloud") }
         "bandcamp.com" in u ->
           runCatching { extractBandcamp(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Bandcamp") }
-        "open.spotify.com" in u ->
-          runCatching { extractSpotify(cleanUrl) }.getOrElse { extractGenericHtml(cleanUrl, "Spotify") }
+        "open.spotify.com" in u || "spotify.link" in u ->
+          extractSpotify(cleanUrl)
         else -> {
           val cleanPath = u.substringBefore("?").substringBefore("#")
           val isDirectFile = cleanPath.endsWith(".mp4") || cleanPath.endsWith(".m3u8") ||
@@ -588,65 +647,267 @@ object SocialMediaEngine {
     if (base.isNotBlank()) base.replaceFirstChar { it.uppercase() } else host
   }.getOrDefault("Web Video")
 
-  // ================================================================ Facebook
-  private fun extractFacebook(url: String): ExtractedSocialMedia {
-    val resolvedUrl = if ("/share/" in url || "fb.watch" in url || "fb.com" in url) resolveFinalUrl(url) else url
-    val desktopTargetUrl = resolvedUrl
-      .replace("://m.facebook.com/", "://www.facebook.com/")
-      .replace("://web.facebook.com/", "://www.facebook.com/")
-    val html = fetchHtml(desktopTargetUrl, userAgent = DESKTOP_UA)
+  // ================================================================ DASH MPD Parser & Mux Helper (Facebook & Reddit)
+  internal data class DashParseResult(
+    val videoByHeight: Map<Int, String>,
+    val bestAudioUrl: String?,
+  )
 
+  internal fun parseDashManifestMpd(rawMpd: String): DashParseResult {
+    val unescapedUnicode = Regex("""\\\\?u([0-9a-fA-F]{4})""").replace(rawMpd) { mr ->
+      mr.groupValues[1].toInt(16).toChar().toString()
+    }
+    val xml = decodeHtmlEntities(unescapedUnicode)
+      .replace("\\\\\"", "\"")
+      .replace("\\\"", "\"")
+      .replace("\\\\/", "/")
+      .replace("\\/", "/")
+      .replace("\\n", "\n")
+      .replace("&amp;", "&")
+
+    val videos = mutableListOf<Triple<Int, Int, String>>() // (height, bandwidth, url)
+    val audios = mutableListOf<Pair<Int, String>>() // (bandwidth, url)
+
+    val adaptationMatches = Regex("""<AdaptationSet\b([^>]*)>([\s\S]*?)</AdaptationSet>""", RegexOption.IGNORE_CASE).findAll(xml)
+    for (am in adaptationMatches) {
+      val setAttrs = am.groupValues[1].lowercase()
+      val setBody = am.groupValues[2]
+      val repMatches = Regex("""<Representation\b([^>]*)>([\s\S]*?)</Representation>""", RegexOption.IGNORE_CASE).findAll(setBody)
+      for (rm in repMatches) {
+        val attrs = rm.groupValues[1]
+        val repBody = rm.groupValues[2]
+        val baseUrl = Regex("""<BaseURL[^>]*>([^<]+)</BaseURL>""", RegexOption.IGNORE_CASE)
+          .find(repBody)?.groupValues?.get(1)?.trim()?.replace("&amp;", "&") ?: continue
+        if (!baseUrl.startsWith("http")) continue
+        val mime = (Regex("""mimeType=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.get(1)
+          ?: Regex("""mimeType=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(setAttrs)?.groupValues?.get(1))
+          ?.lowercase().orEmpty()
+        val codecs = Regex("""codecs=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.get(1)?.lowercase().orEmpty()
+        val bw = Regex("""bandwidth=["'](\d+)["']""", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val w = Regex("""width=["'](\d+)["']""", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val h = Regex("""height=["'](\d+)["']""", RegexOption.IGNORE_CASE).find(attrs)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val isAudio = mime.startsWith("audio/") ||
+          "contenttype=\"audio\"" in setAttrs ||
+          "contenttype='audio'" in setAttrs ||
+          codecs.startsWith("mp4a") ||
+          codecs.startsWith("opus")
+        val isVideo = mime.startsWith("video/") ||
+          "contenttype=\"video\"" in setAttrs ||
+          "contenttype='video'" in setAttrs ||
+          h > 0
+        if (isAudio && !isVideo) {
+          audios.add(bw to baseUrl)
+        } else if (isVideo) {
+          if ("av01" in codecs) continue // avoid AV1 for maximum MediaMuxer compatibility
+          val resolvedH = when {
+            w > 0 && h > 0 -> minOf(w, h)
+            h > 0 -> h
+            else -> guessHeightFromUrl(baseUrl) ?: 720
+          }
+          videos.add(Triple(resolvedH, bw, baseUrl))
+        }
+      }
+    }
+
+    val videoMap = LinkedHashMap<Int, String>()
+    videos.sortedWith(compareByDescending<Triple<Int, Int, String>> { it.first }.thenByDescending { it.second })
+      .forEach { (h, _, url) ->
+        if (h !in videoMap) videoMap[h] = url
+      }
+    val bestAudio = audios.maxByOrNull { it.first }?.second
+    return DashParseResult(videoMap, bestAudio)
+  }
+
+  private fun downloadAndMuxDash(
+    processId: String,
+    videoUrl: String,
+    audioUrl: String,
+    refererUrl: String,
+    dest: File,
+    workDir: File,
+    onProgress: (Float, Long, String) -> Unit,
+    requestCookies: String = "",
+    requestUserAgent: String = DESKTOP_UA,
+  ) {
+    val tmpV = File(workDir, "dash_v_$processId.mp4")
+    val tmpA = File(workDir, "dash_a_$processId.m4a")
+    try {
+      downloadFileWithProgress(
+        processId = processId,
+        streamUrl = videoUrl,
+        refererUrl = refererUrl,
+        dest = tmpV,
+        onProgress = { p, eta, detail -> onProgress((p * 0.72f).coerceIn(1f, 72f), eta, detail) },
+        requestCookies = requestCookies,
+        requestUserAgent = requestUserAgent,
+      )
+      checkCanceled(processId)
+      downloadFileWithProgress(
+        processId = processId,
+        streamUrl = audioUrl,
+        refererUrl = refererUrl,
+        dest = tmpA,
+        onProgress = { p, eta, detail -> onProgress((72f + p * 0.22f).coerceIn(72f, 94f), eta, detail) },
+        requestCookies = requestCookies,
+        requestUserAgent = requestUserAgent,
+      )
+      checkCanceled(processId)
+      onProgress(96f, 0, "Merging video & audio…")
+      val muxedOk = runCatching {
+        NewPipeEngine.muxVideoAndAudio(tmpV, tmpA, dest)
+        dest.exists() && dest.length() > 0L
+      }.getOrDefault(false)
+      if (!muxedOk) {
+        tmpV.copyTo(dest, overwrite = true)
+      }
+    } finally {
+      tmpV.delete()
+      tmpA.delete()
+    }
+  }
+
+  // ================================================================ Facebook
+  private fun extractFacebookProgressiveUrls(html: String): Pair<String?, String?> {
+    var hd: String? = null
+    var sd: String? = null
+    val objMatches = Regex("""\{[^{}]*"progressive_url"\s*:\s*"([^"]+)"[^{}]*(?:\{[^{}]*\}[^{}]*)?\}""").findAll(html)
+    for (m in objMatches) {
+      val block = m.value
+      val url = unescapeJsonUrl(m.groupValues[1])
+      if (!url.startsWith("http")) continue
+      val isHd = Regex(""""quality"\s*:\s*"HD"""", RegexOption.IGNORE_CASE).containsMatchIn(block)
+      val isSd = Regex(""""quality"\s*:\s*"SD"""", RegexOption.IGNORE_CASE).containsMatchIn(block)
+      if (isHd && hd == null) hd = url
+      else if (isSd && sd == null) sd = url
+      else if (sd == null && hd == null) sd = url
+    }
+    if (hd == null && sd == null) {
+      findFirstJsonUrl(html, listOf(""""progressive_url"\s*:\s*"([^"]+)""""))?.let { sd = it }
+    }
+    return hd to sd
+  }
+
+  internal fun parseFacebookHtml(resolvedUrl: String, html: String): ExtractedSocialMedia? {
     val hdPatterns = listOf(
       """"browser_native_hd_url"\s*:\s*"([^"]+)"""",
       """"playable_url_quality_hd"\s*:\s*"([^"]+)"""",
       """"hd_src_no_ratelimit"\s*:\s*"([^"]+)"""",
       """"hd_src"\s*:\s*"([^"]+)"""",
-      """"progressive_url"\s*:\s*"([^"]+)"\s*,\s*"failure_reason"\s*:\s*null\s*,\s*"metadata"\s*:\s*\{\s*"quality"\s*:\s*"HD"""",
     )
     val sdPatterns = listOf(
       """"browser_native_sd_url"\s*:\s*"([^"]+)"""",
       """"playable_url"\s*:\s*"([^"]+)"""",
       """"sd_src_no_ratelimit"\s*:\s*"([^"]+)"""",
       """"sd_src"\s*:\s*"([^"]+)"""",
-      """"progressive_url"\s*:\s*"([^"]+)"""",
-      """"base_url"\s*:\s*"(https:[^"]+\.mp4[^"]*)"""",
-      """property="og:video"\s+content="([^"]+)"""",
-      """property="og:video:secure_url"\s+content="([^"]+)"""",
     )
 
     var hd = findFirstJsonUrl(html, hdPatterns)
     var sd = findFirstJsonUrl(html, sdPatterns)
 
-    if (hd == null && sd == null) {
-      val mHtml = fetchHtml(resolvedUrl, userAgent = MOBILE_UA)
-      hd = findFirstJsonUrl(mHtml, hdPatterns)
-      sd = findFirstJsonUrl(mHtml, sdPatterns)
+    val (progHd, progSd) = extractFacebookProgressiveUrls(html)
+    if (hd == null) hd = progHd
+    if (sd == null) sd = progSd
+
+    val qMap = LinkedHashMap<Int, String>()
+    val pairedAudio = HashMap<String, String>()
+
+    // Parse embedded DASH manifest XML (modern Watch & Reels split video + audio!)
+    val dashRaw = Regex(""""dash_manifest(?:_xml_string)?"\s*:\s*"((?:\\.|[^"\\])+)"\s*[,}]""").find(html)?.groupValues?.get(1)
+    if (!dashRaw.isNullOrBlank()) {
+      val dash = parseDashManifestMpd(dashRaw)
+      if (dash.videoByHeight.isNotEmpty()) {
+        for ((h, vUrl) in dash.videoByHeight) {
+          qMap[h] = vUrl
+          if (!dash.bestAudioUrl.isNullOrBlank()) {
+            pairedAudio[vUrl] = dash.bestAudioUrl
+          }
+        }
+        val sortedKeys = dash.videoByHeight.keys.sortedDescending()
+        if (hd == null) hd = dash.videoByHeight[sortedKeys.first()]
+        if (sd == null) sd = dash.videoByHeight[sortedKeys.last()]
+      }
     }
+
+    // Add progressive MP4 URLs ahead of DASH when available (single-file fast download!)
+    if (hd != null && qMap.values.none { it == hd }) {
+      val h = guessHeightFromUrl(hd) ?: 720
+      if (h !in qMap) qMap[h] = hd else qMap[maxOf(h, 720)] = hd
+    }
+    if (sd != null && sd != hd && qMap.values.none { it == sd }) {
+      val h = guessHeightFromUrl(sd) ?: 360
+      if (h !in qMap) qMap[h] = sd
+    }
+
+    if (hd == null && sd == null) {
+      val ogVid = findFirstJsonUrl(
+        html,
+        listOf(
+          """property=["']og:video:secure_url["']\s+content=["'](https?:[^"']+)["']""",
+          """property=["']og:video["']\s+content=["'](https?:[^"']+)["']""",
+        ),
+      )?.takeIf { ".mp4" in it.lowercase() || "fbcdn.net" in it.lowercase() }
+      if (ogVid != null) {
+        sd = ogVid
+        qMap[guessHeightFromUrl(ogVid) ?: 720] = ogVid
+      }
+    }
+
+    if (hd == null && sd == null && qMap.isEmpty()) return null
 
     val title = findMeta(html, "og:title")
       ?: findMeta(html, "twitter:title")
+      ?: findPageTitleTag(html)
       ?: "Facebook Video"
     val thumb = findMeta(html, "og:image")
 
-    if (hd == null && sd == null) {
-      throw IllegalStateException("Could not extract Facebook video stream (Ensure the video is public).")
-    }
+    val bestHd = hd ?: qMap.entries.maxByOrNull { it.key }?.value ?: sd
+    val bestSd = sd ?: qMap.entries.minByOrNull { it.key }?.value ?: bestHd
 
-    val qMap = mutableMapOf<Int, String>()
-    if (hd != null) qMap[1080] = hd
-    if (sd != null) qMap[720] = sd
-    if (hd != null && 480 !in qMap) qMap[480] = sd ?: hd
+    val variants = qMap.entries.sortedByDescending { it.key }.map { (h, vUrl) ->
+      VideoStreamVariant(quality = "${h}p", height = h, formatType = if (".m3u8" in vUrl.lowercase()) "HLS" else "MP4", videoUrl = vUrl)
+    }
 
     return ExtractedSocialMedia(
       url = resolvedUrl,
       title = decodeHtmlEntities(title),
       uploader = "Facebook",
       thumbnail = thumb?.let(::decodeHtmlEntities),
-      hdVideoUrl = hd ?: sd,
-      sdVideoUrl = sd ?: hd,
-      audioUrl = null,
+      hdVideoUrl = bestHd,
+      sdVideoUrl = bestSd,
+      audioUrl = pairedAudio.values.firstOrNull(),
       qualityMap = qMap,
+      streamVariants = variants,
+      pairedAudioByVideoUrl = pairedAudio,
     )
+  }
+
+  private fun extractFacebook(url: String): ExtractedSocialMedia {
+    val resolvedUrl = if ("/share/" in url || "fb.watch" in url || "fb.com" in url) resolveFinalUrl(url) else url
+    val desktopTargetUrl = resolvedUrl
+      .replace("://m.facebook.com/", "://www.facebook.com/")
+      .replace("://web.facebook.com/", "://www.facebook.com/")
+    val webCookies = WebViewExtractorEngine.safeGetWebViewCookies(desktopTargetUrl)
+
+    val desktopHtml = runCatching { fetchHtml(desktopTargetUrl, userAgent = DESKTOP_UA) }.getOrNull()
+    desktopHtml?.let { parseFacebookHtml(resolvedUrl, it) }?.let {
+      return it.copy(cookies = webCookies, userAgent = DESKTOP_UA)
+    }
+
+    val mobileTargetUrl = resolvedUrl
+      .replace("://www.facebook.com/", "://m.facebook.com/")
+      .replace("://web.facebook.com/", "://m.facebook.com/")
+    val mobileHtml = runCatching { fetchHtml(mobileTargetUrl, userAgent = MOBILE_UA) }.getOrNull()
+    mobileHtml?.let { parseFacebookHtml(resolvedUrl, it) }?.let {
+      return it.copy(cookies = webCookies, userAgent = MOBILE_UA)
+    }
+
+    val pluginUrl = "https://www.facebook.com/plugins/video.php?href=" + URLEncoder.encode(desktopTargetUrl, "UTF-8")
+    val pluginHtml = runCatching { fetchHtml(pluginUrl, userAgent = DESKTOP_UA) }.getOrNull()
+    pluginHtml?.let { parseFacebookHtml(resolvedUrl, it) }?.let {
+      return it.copy(cookies = webCookies, userAgent = DESKTOP_UA)
+    }
+
+    throw IllegalStateException("Could not extract Facebook video stream (Ensure the video is public or log in via Browser tab).")
   }
 
   private fun instagramShortcodeToMediaId(shortcode: String): String? {
@@ -733,70 +994,81 @@ object SocialMediaEngine {
           val csrf = igCookies["csrftoken"] ?: getCookieValue("https://www.instagram.com/", "csrftoken") ?: "missing"
           val cookieHeader = igCookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
 
-          val varsJson = """{"media_id":"$mediaId"}"""
-          val formBody = buildString {
-            append("lsd=").append(URLEncoder.encode(lsd, "UTF-8"))
-            append("&fb_api_caller_class=RelayModern")
-            append("&fb_api_req_friendly_name=PolarisLoggedOutDesktopWWWPostRootContentQuery")
-            append("&server_timestamps=true")
-            append("&variables=").append(URLEncoder.encode(varsJson, "UTF-8"))
-            append("&doc_id=27130156389949648")
-          }
-
-          val req = Request.Builder()
-            .url("https://www.instagram.com/api/graphql")
-            .header("User-Agent", DESKTOP_UA)
-            .header("Accept", "*/*")
-            .header("Accept-Language", "en-US,en;q=0.9")
-            .header("sec-ch-ua", """"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"""")
-            .header("sec-ch-ua-mobile", "?0")
-            .header("sec-ch-ua-platform", """"Windows"""")
-            .header("sec-fetch-site", "none")
-            .header("sec-fetch-mode", "navigate")
-            .header("sec-fetch-user", "?1")
-            .header("sec-fetch-dest", "document")
-            .header("upgrade-insecure-requests", "1")
-            .header("X-IG-App-ID", "936619743392459")
-            .header("X-FB-LSD", lsd)
-            .header("X-CSRFToken", csrf)
-            .header("X-ASBD-ID", "359341")
-            .header("X-IG-WWW-Claim", "0")
-            .header("X-FB-Friendly-Name", "PolarisLoggedOutDesktopWWWPostRootContentQuery")
-            .header("X-Requested-With", "XMLHttpRequest")
-            .header("Origin", "https://www.instagram.com")
-            .header("Referer", "https://www.instagram.com/reel/$shortcode")
-            .apply {
-              if (cookieHeader.isNotEmpty()) header("Cookie", cookieHeader)
-            }
-            .post(formBody.toByteArray(Charsets.UTF_8).toRequestBody("application/x-www-form-urlencoded".toMediaType()))
-            .build()
-
-          val gqlResp = httpClient.newCall(req).execute().use { resp ->
-            gqlDebug = "code=${resp.code} cookies=${igCookies.keys}"
-            resp.body?.string().orEmpty()
-          }
-          gqlDebug += " len=${gqlResp.length} hasVV=${"video_versions" in gqlResp}"
-          hd = findFirstJsonUrl(
-            gqlResp,
-            listOf(
-              """"video_versions"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"""",
-              """"video_url"\s*:\s*"([^"]+)"""",
-            ),
+          val gqlCandidates = listOf(
+            Triple("27130156389949648", "PolarisLoggedOutDesktopWWWPostRootContentQuery", """{"media_id":"$mediaId"}"""),
+            Triple("8845758582119845", "PolarisPostActionLoadPostQueryQuery", """{"shortcode":"$shortcode"}"""),
+            Triple("10015901848480474", "PolarisPostActionLoadPostQueryQuery", """{"shortcode":"$shortcode"}"""),
           )
-          if (thumb == null) {
-            thumb = findFirstJsonUrl(
-              gqlResp,
-              listOf(
-                """"image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"""",
-                """"display_url"\s*:\s*"([^"]+)"""",
-              ),
-            )
-          }
-          if (title == null) {
-            val capMatch = Regex(""""caption"\s*:\s*\{[^}]*"text"\s*:\s*"([^"]+)"""").find(gqlResp)
-            val userMatch = Regex(""""user"\s*:\s*\{[^}]*"username"\s*:\s*"([^"]+)"""").find(gqlResp)
-            title = capMatch?.groupValues?.get(1)?.let(::unescapeJsonUrl)?.lineSequence()?.firstOrNull()?.take(90)
-              ?: userMatch?.groupValues?.get(1)?.let { "Video by @$it ($shortcode)" }
+
+          for ((docId, friendlyName, varsJson) in gqlCandidates) {
+            if (hd != null) break
+            val formBody = buildString {
+              append("lsd=").append(URLEncoder.encode(lsd, "UTF-8"))
+              append("&fb_api_caller_class=RelayModern")
+              append("&fb_api_req_friendly_name=").append(friendlyName)
+              append("&server_timestamps=true")
+              append("&variables=").append(URLEncoder.encode(varsJson, "UTF-8"))
+              append("&doc_id=").append(docId)
+            }
+
+            val req = Request.Builder()
+              .url("https://www.instagram.com/api/graphql")
+              .header("User-Agent", DESKTOP_UA)
+              .header("Accept", "*/*")
+              .header("Accept-Language", "en-US,en;q=0.9")
+              .header("sec-ch-ua", """"Chromium";v="131", "Google Chrome";v="131", "Not_A Brand";v="24"""")
+              .header("sec-ch-ua-mobile", "?0")
+              .header("sec-ch-ua-platform", """"Windows"""")
+              .header("sec-fetch-site", "same-origin")
+              .header("sec-fetch-mode", "cors")
+              .header("sec-fetch-dest", "empty")
+              .header("X-IG-App-ID", "936619743392459")
+              .header("X-FB-LSD", lsd)
+              .header("X-CSRFToken", csrf)
+              .header("X-ASBD-ID", "359341")
+              .header("X-IG-WWW-Claim", "0")
+              .header("X-FB-Friendly-Name", friendlyName)
+              .header("X-Requested-With", "XMLHttpRequest")
+              .header("Origin", "https://www.instagram.com")
+              .header("Referer", "https://www.instagram.com/reel/$shortcode")
+              .apply {
+                if (cookieHeader.isNotEmpty()) header("Cookie", cookieHeader)
+              }
+              .post(formBody.toByteArray(Charsets.UTF_8).toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+              .build()
+
+            val gqlResp = runCatching {
+              httpClient.newCall(req).execute().use { resp ->
+                val ct = resp.header("Content-Type")?.lowercase().orEmpty()
+                gqlDebug = "doc=$docId code=${resp.code} ct=$ct cookies=${igCookies.keys}"
+                if (!resp.isSuccessful || ("json" !in ct && "javascript" !in ct)) "" else resp.body?.string().orEmpty()
+              }
+            }.getOrDefault("")
+            gqlDebug += " len=${gqlResp.length} hasVV=${"video_versions" in gqlResp}"
+            if (gqlResp.trimStart().startsWith("{")) {
+              hd = findFirstJsonUrl(
+                gqlResp,
+                listOf(
+                  """"video_versions"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"""",
+                  """"video_url"\s*:\s*"([^"]+)"""",
+                ),
+              )
+              if (thumb == null) {
+                thumb = findFirstJsonUrl(
+                  gqlResp,
+                  listOf(
+                    """"image_versions2"\s*:\s*\{\s*"candidates"\s*:\s*\[\s*\{[^}]*"url"\s*:\s*"([^"]+)"""",
+                    """"display_url"\s*:\s*"([^"]+)"""",
+                  ),
+                )
+              }
+              if (title == null) {
+                val capMatch = Regex(""""caption"\s*:\s*\{[^}]*"text"\s*:\s*"([^"]+)"""").find(gqlResp)
+                val userMatch = Regex(""""user"\s*:\s*\{[^}]*"username"\s*:\s*"([^"]+)"""").find(gqlResp)
+                title = capMatch?.groupValues?.get(1)?.let(::unescapeJsonUrl)?.lineSequence()?.firstOrNull()?.take(90)
+                  ?: userMatch?.groupValues?.get(1)?.let { "Video by @$it ($shortcode)" }
+              }
+            }
           }
         }
       }.onFailure { e ->
@@ -955,36 +1227,98 @@ object SocialMediaEngine {
   }
 
   // ================================================================ X / Twitter
+  internal fun parseFxTwitterJson(resolvedUrl: String, statusId: String, apiJson: String): ExtractedSocialMedia? {
+    val root = runCatching { json.parseToJsonElement(apiJson).jsonObject }.getOrNull() ?: return null
+    val tweet = root["tweet"] as? JsonObject ?: return null
+    val text = tweet.str("text")?.lineSequence()?.firstOrNull()?.take(100)?.ifBlank { null } ?: "X Video ($statusId)"
+    val authorObj = tweet["author"] as? JsonObject
+    val uploader = authorObj?.str("name") ?: authorObj?.str("screen_name") ?: "X (Twitter)"
+    val media = tweet["media"] as? JsonObject ?: return null
+    val videoList = (media["videos"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+    val allMedia = (media["all"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+    val videoObj = videoList.firstOrNull()
+      ?: allMedia.firstOrNull { it.str("type") == "video" || it.str("type") == "gif" || it.str("url")?.contains(".mp4") == true }
+      ?: return null
+
+    val qMap = LinkedHashMap<Int, String>()
+    val variantsArr = (videoObj["variants"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+    for (v in variantsArr) {
+      val ct = v.str("content_type")?.lowercase().orEmpty()
+      val vUrl = v.str("url")?.takeIf { it.startsWith("http") } ?: continue
+      if ("mp4" in ct || ".mp4" in vUrl.lowercase()) {
+        val resMatch = Regex("""/(\d{3,4})x(\d{3,4})/""").find(vUrl)
+        val h = if (resMatch != null) {
+          minOf(resMatch.groupValues[1].toIntOrNull() ?: 720, resMatch.groupValues[2].toIntOrNull() ?: 720)
+        } else {
+          guessHeightFromUrl(vUrl) ?: 720
+        }
+        if (h !in qMap) qMap[h] = vUrl
+      }
+    }
+
+    val directUrl = videoObj.str("url")?.takeIf { it.startsWith("http") }
+    if (directUrl != null && qMap.isEmpty()) {
+      val h = guessHeightFromUrl(directUrl) ?: 720
+      qMap[h] = directUrl
+    }
+    if (qMap.isEmpty()) return null
+    val sorted = qMap.keys.sortedDescending()
+    val thumb = videoObj.str("thumbnail_url")
+    val durSec = videoObj.str("duration")?.toDoubleOrNull()?.toLong()
+
+    return ExtractedSocialMedia(
+      url = resolvedUrl,
+      title = text,
+      uploader = uploader,
+      thumbnail = thumb,
+      durationSec = durSec,
+      hdVideoUrl = qMap[sorted.first()],
+      sdVideoUrl = qMap[sorted.last()],
+      audioUrl = null,
+      qualityMap = qMap,
+    )
+  }
+
   private fun extractTwitterX(rawUrl: String): ExtractedSocialMedia {
     val resolvedUrl = if ("t.co/" in rawUrl.lowercase()) resolveFinalUrl(rawUrl) else rawUrl
     val statusId = Regex("""(?:status|statuses)/(\d+)""").find(resolvedUrl)?.groupValues?.get(1)
       ?: throw IllegalStateException("Could not find X / Twitter status ID in URL.")
 
+    // 1. Primary: api.fxtwitter.com (working HTTP 200 JSON)
+    runCatching {
+      val fxJson = fetchHtml("https://api.fxtwitter.com/Twitter/status/$statusId", userAgent = DESKTOP_UA)
+      parseFxTwitterJson(resolvedUrl, statusId, fxJson)?.let { return it }
+    }
+
+    // 2. Fallback: api.vxtwitter.com
     runCatching {
       val apiJson = fetchHtml("https://api.vxtwitter.com/Twitter/status/$statusId", userAgent = DESKTOP_UA)
-      val root = json.parseToJsonElement(apiJson).jsonObject
-      val text = root.str("text")?.lineSequence()?.firstOrNull()?.take(100) ?: "X Video ($statusId)"
-      val uploader = root.str("user_name") ?: root.str("user_screen_name") ?: "X (Twitter)"
-      val mediaList = root["media_extended"] as? JsonArray
-      val videoObj = mediaList
-        ?.mapNotNull { it as? JsonObject }
-        ?.firstOrNull { it.str("type") == "video" || it.str("type") == "gif" || it.str("url")?.contains(".mp4") == true }
-      val videoUrl = videoObj?.str("url")
-      val thumb = videoObj?.str("thumbnail_url")
-      if (!videoUrl.isNullOrBlank()) {
-        return ExtractedSocialMedia(
-          url = resolvedUrl,
-          title = text,
-          uploader = uploader,
-          thumbnail = thumb,
-          hdVideoUrl = videoUrl,
-          sdVideoUrl = videoUrl,
-          audioUrl = null,
-          qualityMap = mapOf(1080 to videoUrl, 720 to videoUrl),
-        )
+      if (apiJson.trimStart().startsWith("{")) {
+        val root = json.parseToJsonElement(apiJson).jsonObject
+        val text = root.str("text")?.lineSequence()?.firstOrNull()?.take(100) ?: "X Video ($statusId)"
+        val uploader = root.str("user_name") ?: root.str("user_screen_name") ?: "X (Twitter)"
+        val mediaList = root["media_extended"] as? JsonArray
+        val videoObj = mediaList
+          ?.mapNotNull { it as? JsonObject }
+          ?.firstOrNull { it.str("type") == "video" || it.str("type") == "gif" || it.str("url")?.contains(".mp4") == true }
+        val videoUrl = videoObj?.str("url")
+        val thumb = videoObj?.str("thumbnail_url")
+        if (!videoUrl.isNullOrBlank()) {
+          return ExtractedSocialMedia(
+            url = resolvedUrl,
+            title = text,
+            uploader = uploader,
+            thumbnail = thumb,
+            hdVideoUrl = videoUrl,
+            sdVideoUrl = videoUrl,
+            audioUrl = null,
+            qualityMap = mapOf(720 to videoUrl),
+          )
+        }
       }
     }
 
+    // 3. Fallback: Twitter syndication endpoint
     runCatching {
       val synJson = fetchHtml("https://cdn.syndication.twimg.com/tweet-result?id=$statusId&token=a", userAgent = DESKTOP_UA)
       val mp4Urls = Regex(""""url"\s*:\s*"(https:[^"]+\.mp4[^"]*)"""").findAll(synJson)
@@ -1045,6 +1379,26 @@ object SocialMediaEngine {
       }
     }
 
+    // 2. Fallback: parse TikTok rehydration JSON directly from page HTML
+    runCatching {
+      val html = fetchHtml(rawUrl, userAgent = MOBILE_UA)
+      val playUrl = findFirstJsonUrl(html, listOf(""""playAddr"\s*:\s*"([^"]+)"""", """"downloadAddr"\s*:\s*"([^"]+)""""))
+      if (!playUrl.isNullOrBlank()) {
+        val title = findMeta(html, "og:title") ?: findPageTitleTag(html) ?: "TikTok Video"
+        val thumb = findMeta(html, "og:image")
+        return ExtractedSocialMedia(
+          url = rawUrl,
+          title = decodeHtmlEntities(title),
+          uploader = "TikTok",
+          thumbnail = thumb?.let(::decodeHtmlEntities),
+          hdVideoUrl = playUrl,
+          sdVideoUrl = playUrl,
+          audioUrl = null,
+          qualityMap = mapOf(720 to playUrl),
+        )
+      }
+    }
+
     return extractGenericHtml(rawUrl, "TikTok")
   }
 
@@ -1052,34 +1406,249 @@ object SocialMediaEngine {
     if (u.startsWith("http")) u else "https://www.tikwm.com$u"
 
   // ================================================================ Reddit
+  internal fun parseRedditHtml(resolvedUrl: String, html: String): ExtractedSocialMedia? {
+    val dashUrl = findFirstJsonUrl(
+      html,
+      listOf(
+        """(https://v\.redd\.it/[A-Za-z0-9]+/DASHPlaylist\.mpd[^"'\\<\s]*)""",
+        """<shreddit-player[^>]+src=["']([^"']+DASHPlaylist\.mpd[^"']*)["']""",
+        """<shreddit-player[^>]+src=["'](https://[^"']+\.mp4[^"']*)["']""",
+      ),
+    )?.let(::decodeHtmlEntities)
+
+    val fallbackMp4 = findFirstJsonUrl(
+      html,
+      listOf(
+        """"fallback_url"\s*:\s*"([^"]+)"""",
+        """(https://v\.redd\.it/[A-Za-z0-9]+/DASH_\d+\.mp4[^"'\\<\s]*)""",
+      ),
+    )
+
+    val title = findMeta(html, "og:title")
+      ?: findPageTitleTag(html)
+      ?: "Reddit Video"
+    val thumb = findMeta(html, "og:image")
+
+    if (dashUrl != null && ".mpd" in dashUrl.lowercase()) {
+      val mpdText = runCatching { fetchHtml(dashUrl, userAgent = DESKTOP_UA) }.getOrNull()
+      if (!mpdText.isNullOrBlank()) {
+        val dash = parseDashManifestMpd(mpdText)
+        if (dash.videoByHeight.isNotEmpty()) {
+          val paired = HashMap<String, String>()
+          if (!dash.bestAudioUrl.isNullOrBlank()) {
+            dash.videoByHeight.values.forEach { paired[it] = dash.bestAudioUrl }
+          }
+          val sorted = dash.videoByHeight.keys.sortedDescending()
+          return ExtractedSocialMedia(
+            url = resolvedUrl,
+            title = decodeHtmlEntities(title),
+            uploader = "Reddit",
+            thumbnail = thumb?.let(::decodeHtmlEntities),
+            hdVideoUrl = dash.videoByHeight[sorted.first()],
+            sdVideoUrl = dash.videoByHeight[sorted.last()],
+            audioUrl = dash.bestAudioUrl,
+            qualityMap = dash.videoByHeight,
+            pairedAudioByVideoUrl = paired,
+          )
+        }
+      }
+    }
+
+    val chosen = fallbackMp4 ?: dashUrl?.takeIf { ".mp4" in it.lowercase() || ".m3u8" in it.lowercase() } ?: return null
+    val h = guessHeightFromUrl(chosen) ?: 720
+    return ExtractedSocialMedia(
+      url = resolvedUrl,
+      title = decodeHtmlEntities(title),
+      uploader = "Reddit",
+      thumbnail = thumb?.let(::decodeHtmlEntities),
+      hdVideoUrl = chosen,
+      sdVideoUrl = chosen,
+      audioUrl = null,
+      qualityMap = mapOf(h to chosen),
+    )
+  }
+
   private fun extractReddit(rawUrl: String): ExtractedSocialMedia {
     val resolvedUrl = resolveFinalUrl(rawUrl)
     val base = resolvedUrl.substringBefore("?").trimEnd('/')
+    // 1. Try .json endpoint only when server returns actual JSON (unauth .json is often 403/HTML)
     runCatching {
       val jsonText = fetchHtml("$base.json", userAgent = DESKTOP_UA)
-      val fallbackUrl = findFirstJsonUrl(
-        jsonText,
-        listOf(
-          """"fallback_url"\s*:\s*"([^"]+)"""",
-          """"scrubber_media_url"\s*:\s*"([^"]+)"""",
-        ),
-      )
-      if (fallbackUrl != null) {
-        val title = Regex(""""title"\s*:\s*"([^"]+)"""").find(jsonText)?.groupValues?.get(1) ?: "Reddit Video"
-        val thumb = findFirstJsonUrl(jsonText, listOf(""""thumbnail"\s*:\s*"(https://[^"]+)""""))
-        return ExtractedSocialMedia(
-          url = resolvedUrl,
-          title = unescapeJsonUrl(title),
-          uploader = "Reddit",
-          thumbnail = thumb,
-          hdVideoUrl = fallbackUrl,
-          sdVideoUrl = fallbackUrl,
-          audioUrl = null,
-          qualityMap = mapOf(1080 to fallbackUrl, 720 to fallbackUrl),
+      if (jsonText.trimStart().startsWith("[") || jsonText.trimStart().startsWith("{")) {
+        val fallbackUrl = findFirstJsonUrl(
+          jsonText,
+          listOf(
+            """"fallback_url"\s*:\s*"([^"]+)"""",
+            """"scrubber_media_url"\s*:\s*"([^"]+)"""",
+          ),
         )
+        if (fallbackUrl != null) {
+          val title = Regex(""""title"\s*:\s*"([^"]+)"""").find(jsonText)?.groupValues?.get(1) ?: "Reddit Video"
+          val thumb = findFirstJsonUrl(jsonText, listOf(""""thumbnail"\s*:\s*"(https://[^"]+)""""))
+          val dashUrl = findFirstJsonUrl(jsonText, listOf(""""dash_url"\s*:\s*"([^"]+)""""))
+          val paired = HashMap<String, String>()
+          val qMap = LinkedHashMap<Int, String>()
+          if (!dashUrl.isNullOrBlank()) {
+            val mpd = runCatching { fetchHtml(dashUrl, userAgent = DESKTOP_UA) }.getOrNull()
+            if (!mpd.isNullOrBlank()) {
+              val dash = parseDashManifestMpd(mpd)
+              qMap.putAll(dash.videoByHeight)
+              if (!dash.bestAudioUrl.isNullOrBlank()) {
+                dash.videoByHeight.values.forEach { paired[it] = dash.bestAudioUrl }
+              }
+            }
+          }
+          if (qMap.isEmpty()) qMap[guessHeightFromUrl(fallbackUrl) ?: 720] = fallbackUrl
+          val sorted = qMap.keys.sortedDescending()
+          return ExtractedSocialMedia(
+            url = resolvedUrl,
+            title = unescapeJsonUrl(title),
+            uploader = "Reddit",
+            thumbnail = thumb,
+            hdVideoUrl = qMap[sorted.first()],
+            sdVideoUrl = qMap[sorted.last()],
+            audioUrl = paired.values.firstOrNull(),
+            qualityMap = qMap,
+            pairedAudioByVideoUrl = paired,
+          )
+        }
       }
     }
+
+    // 2. Fallback: parse <shreddit-player> / DASHPlaylist.mpd directly from Reddit HTML
+    runCatching {
+      val html = fetchHtml(resolvedUrl, userAgent = DESKTOP_UA)
+      parseRedditHtml(resolvedUrl, html)?.let { return it }
+    }
+
     return extractGenericHtml(resolvedUrl, "Reddit")
+  }
+
+  // ================================================================ Vimeo & Dailymotion (Fast Native APIs)
+  private fun extractVimeo(rawUrl: String): ExtractedSocialMedia {
+    val videoId = Regex("""vimeo\.com/(?:video/|channels/[^/]+/|groups/[^/]+/videos/)?(\d+)""").find(rawUrl)?.groupValues?.get(1)
+      ?: throw IllegalStateException("Could not find Vimeo video ID.")
+    val cfgJson = fetchHtmlWithHeaders(
+      "https://player.vimeo.com/video/$videoId/config",
+      userAgent = DESKTOP_UA,
+      extraHeaders = mapOf("Referer" to rawUrl),
+    )
+    val root = json.parseToJsonElement(cfgJson).jsonObject
+    val videoObj = root["video"] as? JsonObject
+    val title = videoObj?.str("title") ?: "Vimeo Video ($videoId)"
+    val durSec = videoObj?.str("duration")?.toDoubleOrNull()?.toLong()
+    val thumbs = videoObj?.get("thumbs") as? JsonObject
+    val thumb = thumbs?.str("1280") ?: thumbs?.str("960") ?: thumbs?.str("640") ?: thumbs?.str("base")
+    val uploader = (videoObj?.get("owner") as? JsonObject)?.str("name") ?: "Vimeo"
+
+    val files = (root["request"] as? JsonObject)?.get("files") as? JsonObject
+    val qMap = LinkedHashMap<Int, String>()
+    val variants = mutableListOf<VideoStreamVariant>()
+
+    val progressive = (files?.get("progressive") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+    for (p in progressive) {
+      val vUrl = p.str("url")?.takeIf { it.startsWith("http") } ?: continue
+      val h = p.str("height")?.toIntOrNull() ?: guessHeightFromUrl(vUrl) ?: 720
+      if (h !in qMap) qMap[h] = vUrl
+      variants.add(VideoStreamVariant("${h}p", h, "MP4", vUrl))
+    }
+
+    val hlsCdns = ((files?.get("hls") as? JsonObject)?.get("cdns") as? JsonObject)
+    if (hlsCdns != null) {
+      for ((_, cdnVal) in hlsCdns) {
+        val m3u8Url = (cdnVal as? JsonObject)?.str("url")?.takeIf { it.startsWith("http") } ?: continue
+        val masterText = runCatching { fetchHtml(m3u8Url, userAgent = DESKTOP_UA) }.getOrNull()
+        val parsed = if (!masterText.isNullOrBlank()) parseHlsMasterQualities(m3u8Url, masterText) else emptyMap()
+        if (parsed.isNotEmpty()) {
+          for ((h, u) in parsed) {
+            if (h !in qMap) qMap[h] = u
+            variants.add(VideoStreamVariant("${h}p", h, "HLS", u))
+          }
+        } else if (qMap.isEmpty()) {
+          qMap[1080] = m3u8Url
+          variants.add(VideoStreamVariant("1080p", 1080, "HLS", m3u8Url))
+        }
+        break
+      }
+    }
+
+    if (qMap.isEmpty()) throw IllegalStateException("No downloadable Vimeo streams found.")
+    val sorted = qMap.keys.sortedDescending()
+    return ExtractedSocialMedia(
+      url = rawUrl,
+      title = title,
+      uploader = uploader,
+      thumbnail = thumb,
+      durationSec = durSec,
+      hdVideoUrl = qMap[sorted.first()],
+      sdVideoUrl = qMap[sorted.last()],
+      audioUrl = null,
+      qualityMap = qMap,
+      streamVariants = variants.distinctBy { "${it.formatType}_${it.height}" }
+        .sortedWith(compareByDescending<VideoStreamVariant> { it.formatType == "MP4" }.thenByDescending { it.height }),
+    )
+  }
+
+  private fun extractDailymotion(rawUrl: String): ExtractedSocialMedia {
+    val resolvedUrl = if ("dai.ly/" in rawUrl.lowercase()) resolveFinalUrl(rawUrl) else rawUrl
+    val videoId = Regex("""(?:dailymotion\.com/(?:video|embed/video)/|dai\.ly/)([A-Za-z0-9]+)""").find(resolvedUrl)?.groupValues?.get(1)
+      ?: throw IllegalStateException("Could not find Dailymotion video ID.")
+    val metaJson = fetchHtml(
+      "https://www.dailymotion.com/player/metadata/video/$videoId",
+      userAgent = DESKTOP_UA,
+    )
+    val root = json.parseToJsonElement(metaJson).jsonObject
+    val title = root.str("title") ?: "Dailymotion Video ($videoId)"
+    val durSec = root.str("duration")?.toDoubleOrNull()?.toLong()
+    val uploader = (root["owner"] as? JsonObject)?.str("screenname") ?: "Dailymotion"
+    val posters = root["posters"] as? JsonObject
+    val thumb = posters?.str("1080") ?: posters?.str("720") ?: posters?.str("480") ?: posters?.str("360")
+
+    val qualities = root["qualities"] as? JsonObject
+      ?: throw IllegalStateException("No qualities found in Dailymotion metadata.")
+    val qMap = LinkedHashMap<Int, String>()
+    val variants = mutableListOf<VideoStreamVariant>()
+    for ((qKey, qVal) in qualities) {
+      val arr = qVal as? JsonArray ?: continue
+      for (item in arr) {
+        val obj = item as? JsonObject ?: continue
+        val u = obj.str("url")?.takeIf { it.startsWith("http") } ?: continue
+        val type = obj.str("type")?.lowercase().orEmpty()
+        if (qKey == "auto" && "mpegurl" in type) {
+          val masterText = runCatching { fetchHtml(u, userAgent = DESKTOP_UA) }.getOrNull()
+          val hlsParsed = if (!masterText.isNullOrBlank()) parseHlsMasterQualities(u, masterText) else emptyMap()
+          if (hlsParsed.isNotEmpty()) {
+            for ((h, hu) in hlsParsed) {
+              if (h !in qMap) qMap[h] = hu
+              variants.add(VideoStreamVariant("${h}p", h, "HLS", hu))
+            }
+          } else if (1080 !in qMap) {
+            qMap[1080] = u
+            variants.add(VideoStreamVariant("1080p", 1080, "HLS", u))
+          }
+        } else {
+          val h = qKey.filter(Char::isDigit).toIntOrNull() ?: guessHeightFromUrl(u) ?: 720
+          val fmt = if ("mpegurl" in type || ".m3u8" in u.lowercase()) "HLS" else "MP4"
+          if (h !in qMap || fmt == "MP4") qMap[h] = u
+          variants.add(VideoStreamVariant("${h}p", h, fmt, u))
+        }
+      }
+    }
+    if (qMap.isEmpty()) throw IllegalStateException("No downloadable Dailymotion streams found.")
+    val sorted = qMap.keys.sortedDescending()
+    return ExtractedSocialMedia(
+      url = resolvedUrl,
+      title = title,
+      uploader = uploader,
+      thumbnail = thumb,
+      durationSec = durSec,
+      hdVideoUrl = qMap[sorted.first()],
+      sdVideoUrl = qMap[sorted.last()],
+      audioUrl = null,
+      qualityMap = qMap,
+      streamVariants = variants.distinctBy { "${it.formatType}_${it.height}" }
+        .sortedWith(compareByDescending<VideoStreamVariant> { it.formatType == "MP4" }.thenByDescending { it.height }),
+    )
   }
 
   // ================================================================ Pinterest
@@ -1173,8 +1742,6 @@ object SocialMediaEngine {
           """(https://cf-media\.sndcdn\.com/[^\s"'<>\\]+)""",
         ),
       )
-      ?: progressiveApi
-      ?: hlsApi
       ?: throw IllegalStateException("Could not extract SoundCloud audio stream.")
 
     val title = findMeta(html, "og:title")
@@ -1343,10 +1910,169 @@ object SocialMediaEngine {
     )
   }
 
-  // ================================================================ Spotify Track Extractor (Official 1:1 Cover + Audio Stream)
+  // ================================================================ Spotify Track, Playlist & Album Extractor
   private fun extractSpotify(rawUrl: String): ExtractedSocialMedia {
-    val html = fetchHtmlWithHeaders(rawUrl, userAgent = DESKTOP_UA, extraHeaders = emptyMap())
-    return parseSpotifyTrackHtml(rawUrl, html)
+    val resolvedUrl = if ("spotify.link" in rawUrl.lowercase()) resolveFinalUrl(rawUrl) else rawUrl
+    val trackId = Regex("""open\.spotify\.com/(?:intl-[a-z-]+/)?track/([A-Za-z0-9]+)""").find(resolvedUrl)?.groupValues?.get(1)
+
+    // 1. Primary: Spotify Embed __NEXT_DATA__ (works cleanly when main page returns empty SPA shell!)
+    if (!trackId.isNullOrBlank()) {
+      runCatching {
+        val embedHtml = fetchHtmlWithHeaders(
+          "https://open.spotify.com/embed/track/$trackId",
+          userAgent = DESKTOP_UA,
+          extraHeaders = emptyMap(),
+        )
+        parseSpotifyEmbedTrackHtml(resolvedUrl, embedHtml)?.let { return it }
+      }
+
+      // 2. Fallback: Spotify oEmbed JSON API
+      runCatching {
+        val oembedUrl = "https://open.spotify.com/oembed?url=" + URLEncoder.encode(resolvedUrl, "UTF-8")
+        val oembedJson = fetchHtmlWithHeaders(oembedUrl, userAgent = DESKTOP_UA, extraHeaders = emptyMap())
+        val obj = json.parseToJsonElement(oembedJson).jsonObject
+        val title = obj.str("title")?.trim().orEmpty()
+        val thumb = obj.str("thumbnail_url")
+        if (title.isNotBlank()) {
+          val ytVideoId = NewPipeEngine.searchYouTubeVideoId("$title audio")
+            ?: throw IllegalStateException("Could not resolve audio stream for Spotify track: $title")
+          val ytUrl = "https://www.youtube.com/watch?v=$ytVideoId"
+          return ExtractedSocialMedia(
+            url = resolvedUrl,
+            title = title,
+            uploader = "Spotify",
+            thumbnail = thumb,
+            hdVideoUrl = ytUrl,
+            sdVideoUrl = ytUrl,
+            audioUrl = ytUrl,
+            qualityMap = emptyMap(),
+          )
+        }
+      }
+    }
+
+    // 3. Fallback: OpenGraph HTML metadata
+    val html = fetchHtmlWithHeaders(resolvedUrl, userAgent = DESKTOP_UA, extraHeaders = emptyMap())
+    return parseSpotifyTrackHtml(resolvedUrl, html)
+  }
+
+  internal fun parseSpotifyEmbedTrackHtml(
+    pageUrl: String,
+    embedHtml: String,
+    resolveYouTubeId: (String) -> String? = NewPipeEngine::searchYouTubeVideoId,
+  ): ExtractedSocialMedia? {
+    val nextDataRaw = Regex("""<script\s+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)</script>""", RegexOption.IGNORE_CASE)
+      .find(embedHtml)?.groupValues?.get(1) ?: return null
+    val root = runCatching { json.parseToJsonElement(nextDataRaw).jsonObject }.getOrNull() ?: return null
+    val entity = ((((root["props"] as? JsonObject)
+      ?.get("pageProps") as? JsonObject)
+      ?.get("state") as? JsonObject)
+      ?.get("data") as? JsonObject)
+      ?.get("entity") as? JsonObject ?: return null
+
+    val cleanTitle = (entity.str("name") ?: entity.str("title"))?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val artistsArr = (entity["artists"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.str("name")?.trim() }
+      ?.filter { it.isNotEmpty() }.orEmpty()
+    val artist = artistsArr.joinToString(", ").ifBlank { entity.str("subtitle")?.trim().orEmpty() }.ifBlank { "Spotify" }
+    val durSec = entity.str("duration")?.toLongOrNull()?.let { if (it > 1000L) it / 1000L else it }
+    val cover = ((entity["visualIdentity"] as? JsonObject)?.get("image") as? JsonArray)
+      ?.mapNotNull { it as? JsonObject }
+      ?.maxByOrNull { maxOf(it.int("maxHeight") ?: 0, it.int("maxWidth") ?: 0) }
+      ?.str("url")
+    val previewMp3 = (entity["audioPreview"] as? JsonObject)?.str("url")
+
+    val fullTitle = if (artist != "Spotify" && !cleanTitle.contains(artist, ignoreCase = true)) {
+      "$artist - $cleanTitle"
+    } else {
+      cleanTitle
+    }
+    val ytVideoId = resolveYouTubeId("$fullTitle audio")
+    val resolvedStreamUrl = when {
+      !ytVideoId.isNullOrBlank() -> "https://www.youtube.com/watch?v=$ytVideoId"
+      !previewMp3.isNullOrBlank() -> previewMp3
+      else -> throw IllegalStateException("Could not resolve audio stream for Spotify track: $cleanTitle")
+    }
+
+    return ExtractedSocialMedia(
+      url = pageUrl,
+      title = fullTitle,
+      uploader = artist,
+      thumbnail = cover,
+      durationSec = durSec,
+      hdVideoUrl = resolvedStreamUrl,
+      sdVideoUrl = resolvedStreamUrl,
+      audioUrl = resolvedStreamUrl,
+      qualityMap = emptyMap(),
+    )
+  }
+
+  internal fun parseSpotifyEmbedCollectionHtml(pageUrl: String, embedHtml: String): MediaInfo? {
+    val nextDataRaw = Regex("""<script\s+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)</script>""", RegexOption.IGNORE_CASE)
+      .find(embedHtml)?.groupValues?.get(1) ?: return null
+    val root = runCatching { json.parseToJsonElement(nextDataRaw).jsonObject }.getOrNull() ?: return null
+    val entity = ((((root["props"] as? JsonObject)
+      ?.get("pageProps") as? JsonObject)
+      ?.get("state") as? JsonObject)
+      ?.get("data") as? JsonObject)
+      ?.get("entity") as? JsonObject ?: return null
+
+    val listTitle = (entity.str("name") ?: entity.str("title"))?.trim()?.ifBlank { null } ?: "Spotify Playlist"
+    val cover = ((entity["visualIdentity"] as? JsonObject)?.get("image") as? JsonArray)
+      ?.mapNotNull { it as? JsonObject }
+      ?.maxByOrNull { maxOf(it.int("maxHeight") ?: 0, it.int("maxWidth") ?: 0) }
+      ?.str("url")
+      ?: (entity["coverArt"] as? JsonObject)?.get("sources")?.let { it as? JsonArray }
+        ?.mapNotNull { it as? JsonObject }?.maxByOrNull { it.int("height") ?: 0 }?.str("url")
+    val trackList = (entity["trackList"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+    if (trackList.isEmpty()) return null
+
+    val entries = trackList.mapIndexedNotNull { idx, t ->
+      val tTitle = t.str("title")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
+      val tArtist = t.str("subtitle")?.trim()?.replace("\u00A0", " ").orEmpty()
+      val uri = t.str("uri").orEmpty()
+      val id = uri.substringAfterLast(':').takeIf { it.isNotBlank() && uri.startsWith("spotify:track:") }
+      val durSec = t.str("duration")?.toLongOrNull()?.let { if (it > 1000L) it / 1000L else it }
+      val displayTitle = if (tArtist.isNotBlank() && !tTitle.contains(tArtist, ignoreCase = true)) {
+        "$tArtist - $tTitle"
+      } else tTitle
+      val trackUrl = if (!id.isNullOrBlank()) {
+        "https://open.spotify.com/track/$id"
+      } else {
+        "https://open.spotify.com/search/${URLEncoder.encode(displayTitle, "UTF-8")}"
+      }
+      PlaylistEntry(
+        id = id ?: "${idx + 1}",
+        title = displayTitle,
+        url = trackUrl,
+        durationSec = durSec,
+        thumbnail = cover,
+        uploader = tArtist.ifBlank { "Spotify" },
+      )
+    }
+
+    if (entries.isEmpty()) return null
+    return MediaInfo(
+      url = pageUrl,
+      title = listTitle,
+      uploader = entity.str("subtitle")?.ifBlank { null } ?: "Spotify",
+      thumbnail = cover,
+      durationSec = entries.mapNotNull { it.durationSec }.takeIf { it.isNotEmpty() }?.sum(),
+      isPlaylist = true,
+      entries = entries,
+      isAudioCentric = true,
+    )
+  }
+
+  private fun extractSpotifyCollectionPlaylist(url: String): MediaInfo? {
+    val m = Regex("""open\.spotify\.com/(?:intl-[a-z-]+/)?(playlist|album)/([A-Za-z0-9]+)""").find(url) ?: return null
+    val kind = m.groupValues[1]
+    val id = m.groupValues[2]
+    val embedHtml = fetchHtmlWithHeaders(
+      "https://open.spotify.com/embed/$kind/$id",
+      userAgent = DESKTOP_UA,
+      extraHeaders = emptyMap(),
+    )
+    return parseSpotifyEmbedCollectionHtml(url, embedHtml)
   }
 
   internal fun parseSpotifyTrackHtml(
@@ -1614,8 +2340,11 @@ object SocialMediaEngine {
       ),
     )?.let { resolveRelativeUrl(pageUrl, it) }
     if (!primaryUrl.isNullOrBlank() && isLikelyVideoOrStreamUrl(primaryUrl)) {
-      val h = guessHeightFromUrl(primaryUrl) ?: 1080
-      if (h !in qMap) qMap[h] = primaryUrl
+      val lowPrimary = primaryUrl.lowercase()
+      if (!lowPrimary.contains("preview") && !lowPrimary.contains("thumb") && !lowPrimary.contains("sprite") && !lowPrimary.contains("banner")) {
+        val h = guessHeightFromUrl(primaryUrl) ?: 1080
+        if (h !in qMap) qMap[h] = primaryUrl
+      }
     }
 
     // 5. Scan raw script/HTML for direct https://...mp4 or https://...m3u8 links (filtering out preview thumbnails/ads)
@@ -1778,7 +2507,8 @@ object SocialMediaEngine {
 
   private fun isLikelyVideoOrStreamUrl(url: String): Boolean {
     val u = url.lowercase()
-    if (u.endsWith(".jpg") || u.endsWith(".jpeg") || u.endsWith(".png") || u.endsWith(".gif") || u.endsWith(".webp") || u.endsWith(".svg") || u.endsWith(".css") || u.endsWith(".js")) {
+    val clean = u.substringBefore('?').substringBefore('#')
+    if (clean.endsWith(".jpg") || clean.endsWith(".jpeg") || clean.endsWith(".png") || clean.endsWith(".gif") || clean.endsWith(".webp") || clean.endsWith(".svg") || clean.endsWith(".css") || clean.endsWith(".js")) {
       return false
     }
     return ".mp4" in u || ".m3u8" in u || ".webm" in u || ".mov" in u || ".mkv" in u ||
@@ -1826,9 +2556,13 @@ object SocialMediaEngine {
         else "text/html,application/xhtml+xml,application/xml,application/json;q=0.9,image/avif,image/webp,*/*;q=0.8",
       )
       .header("Accept-Language", "en-US,en;q=0.9")
-      .header("sec-ch-ua", """"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"""")
+      .header("sec-ch-ua", """"Chromium";v="131", "Google Chrome";v="131", "Not_A Brand";v="24"""")
       .header("sec-ch-ua-mobile", if ("Mobile" in userAgent) "?1" else "?0")
       .header("sec-ch-ua-platform", if ("Android" in userAgent) """"Android"""" else """"Windows"""")
+    val webCookies = WebViewExtractorEngine.safeGetWebViewCookies(url)
+    if (webCookies.isNotBlank() && extraHeaders.keys.none { it.equals("Cookie", ignoreCase = true) }) {
+      builder.header("Cookie", webCookies)
+    }
     if (!isSubRequest) {
       builder
         .header("sec-fetch-site", "none")
@@ -1841,6 +2575,9 @@ object SocialMediaEngine {
       builder.header(k, v)
     }
     httpClient.newCall(builder.build()).execute().use { resp ->
+      if (resp.code >= 400) {
+        throw IOException("HTTP ${resp.code} from ${resp.request.url.host}")
+      }
       return resp.request.url.toString() to resp.body?.string().orEmpty()
     }
   }
@@ -1974,8 +2711,11 @@ object SocialMediaEngine {
   private fun JsonObject.str(key: String): String? =
     (this[key] as? JsonPrimitive)?.content
 
+  private fun JsonObject.int(key: String): Int? =
+    (this[key] as? JsonPrimitive)?.content?.toIntOrNull()
+
   private fun checkCanceled(processId: String) {
-    if (canceledIds.remove(processId)) {
+    if (processId in canceledIds) {
       throw kotlinx.coroutines.CancellationException("Canceled")
     }
   }
@@ -2021,7 +2761,7 @@ object SocialMediaEngine {
       if (expectedTotal > 0 && downloaded >= expectedTotal) {
         return
       }
-      val startOffset = downloaded
+      var startOffset = downloaded
 
       try {
         val reqBuilder = Request.Builder()
@@ -2053,6 +2793,7 @@ object SocialMediaEngine {
           val isPartial = resp.code == 206 && downloaded > 0
           if (!isPartial) {
             downloaded = 0L
+            startOffset = 0L
           }
 
           val contentLen = body.contentLength()
